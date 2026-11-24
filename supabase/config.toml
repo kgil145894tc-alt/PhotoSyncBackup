@@ -1,2 +1,6 @@
 [functions.send-push-notification]
 verify_jwt = false
+
+[functions.send-message-push]
+# Trusted scheduler uses MESSAGE_PUSH_WORKER_SECRET; function fails closed.
+verify_jwt = false

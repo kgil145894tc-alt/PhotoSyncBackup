@@ -6,8 +6,10 @@ const ts = require('typescript');
 const crypto = require('node:crypto');
 const { test } = require('node:test');
 
-function setup({ response, nativeError, authError, connected = true, missingNative = false, nativeResult } = {}) {
+function setup({ response, nativeError, authError, connected = true, missingNative = false, nativeResult, nativeGoogleEnabled } = {}) {
   const calls = [];
+  let nativeLoads = 0;
+  let nonceRequests = 0;
   let sequence = 0;
   const google = {
     GoogleOneTapSignIn: {
@@ -24,7 +26,8 @@ function setup({ response, nativeError, authError, connected = true, missingNati
     statusCodes: { SIGN_IN_CANCELLED: 'SIGN_IN_CANCELLED', PLAY_SERVICES_NOT_AVAILABLE: 'PLAY_SERVICES_NOT_AVAILABLE', IN_PROGRESS: 'IN_PROGRESS' },
   };
   const imports = {
-    'expo-crypto': { getRandomBytesAsync: async () => new Uint8Array(32).fill(++sequence),
+    'expo-constants': { __esModule: true, default: { expoConfig: { extra: { photosyncNativeGoogleEnabled: nativeGoogleEnabled } } } },
+    'expo-crypto': { getRandomBytesAsync: async () => { nonceRequests++; return new Uint8Array(32).fill(++sequence); },
       CryptoDigestAlgorithm: { SHA256: 'sha256' },
       digestStringAsync: async (algorithm, value) => crypto.createHash(algorithm).update(value).digest('hex') },
     '@/lib/supabase': { supabase: connected ? { auth: { signInWithIdToken: async (params) => {
@@ -39,13 +42,34 @@ function setup({ response, nativeError, authError, connected = true, missingNati
     compilerOptions: { module: ts.ModuleKind.CommonJS },
   }).outputText;
   vm.runInNewContext(code, { exports, require: (name) => {
+    if (name === 'react-native-nitro-google-signin') nativeLoads++;
     if (missingNative && name === 'react-native-nitro-google-signin') throw new Error('Missing native binary');
     if (!(name in imports)) throw new Error(`Unexpected import: ${name}`);
     return imports[name];
   } });
-  return { signIn: exports.signInWithGoogle, calls };
+  return { signIn: exports.signInWithGoogle, isAvailable: exports.isGoogleSignInAvailableInBuild,
+    nativeLoads: () => nativeLoads, nonceRequests: () => nonceRequests, calls };
 }
 const plain = (value) => JSON.parse(JSON.stringify(value));
+
+test('The explicit test-build capability disables Google before native loading, nonce creation or auth requests', async () => {
+  const h = setup({ nativeGoogleEnabled: false, missingNative: true });
+  assert.equal(h.isAvailable(), false);
+  assert.match((await h.signIn()).message, /email and password/);
+  assert.equal(h.nativeLoads(), 0);
+  assert.equal(h.nonceRequests(), 0);
+  assert.deepEqual(h.calls, []);
+});
+
+test('Existing builds keep native Google available unless the capability is strictly false', async () => {
+  for (const nativeGoogleEnabled of [undefined, true, null, 'false', 0]) {
+    const h = setup({ nativeGoogleEnabled });
+    assert.equal(h.isAvailable(), true);
+    assert.deepEqual(plain(await h.signIn()), {});
+    assert.equal(h.nativeLoads(), 1);
+    assert.equal(h.calls.filter(([name]) => name === 'supabase').length, 1);
+  }
+});
 
 test('Google exchanges its ID token through Supabase with a fresh matching SHA-256 nonce', async () => {
   const h = setup();

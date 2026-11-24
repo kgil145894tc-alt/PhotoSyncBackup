@@ -8,6 +8,7 @@ import {
   View,
 } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
+import { MessagingPendingNotice } from '@/features/messaging/messaging-pending-notice';
 
 type LogoutConfirmationModalProps = {
   isLoading?: boolean;
@@ -63,6 +64,7 @@ export function LogoutConfirmationModal({
             </View>
 
             <Text style={styles.title}>Are you sure you want to log out?</Text>
+            {visible ? <MessagingPendingNotice /> : null}
 
             <View style={styles.buttonRow}>
               <Pressable

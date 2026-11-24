@@ -5,9 +5,11 @@ const vm = require('node:vm');
 const ts = require('typescript');
 const { test } = require('node:test');
 
-function harness(file, services = {}) {
+function harness(file, services = {}, { platform = 'android' } = {}) {
   const state = []; let cursor = 0;
   const refs = []; let refCursor = 0;
+  const effects = []; let effectCursor = 0;
+  let pendingEffects = [];
   const mounted = { current: true };
   let updates = 0;
   const routes = [];
@@ -18,10 +20,19 @@ function harness(file, services = {}) {
       const index = cursor++;
       if (!(index in state)) state[index] = typeof initial === 'function' ? initial() : initial;
       return [state[index], (value) => { updates++; state[index] = typeof value === 'function' ? value(state[index]) : value; }];
-    }, useRef(initial) { const index = refCursor++; refs[index] ??= { current: initial }; return refs[index]; } },
+    }, useRef(initial) { const index = refCursor++; refs[index] ??= { current: initial }; return refs[index]; },
+    useEffect(effect, dependencies) {
+      const index = effectCursor++, previous = effects[index];
+      if (!previous || !dependencies || dependencies.some((value, position) => !Object.is(value, previous.dependencies[position]))) {
+        pendingEffects.push(() => {
+          if (typeof previous?.cleanup === 'function') previous.cleanup();
+          effects[index] = { dependencies: dependencies?.slice(), cleanup: effect() };
+        });
+      }
+    } },
     'react-native': { View: 'View', Text: 'Text', Pressable: 'Pressable', TextInput: 'TextInput',
       ScrollView: 'ScrollView', Modal: 'Modal', KeyboardAvoidingView: 'KeyboardAvoidingView',
-      Platform: { OS: 'android' }, StyleSheet: { absoluteFill: {} } },
+      Platform: { OS: platform }, StyleSheet: { absoluteFill: {} } },
     'expo-router': { router: { replace: (route) => routes.push(['replace', route]), push: (route) => routes.push(['push', route]) } },
     'expo-linking': { createURL: () => 'photosync://reset-password' },
     'expo-image': {}, 'expo-status-bar': {}, 'react-native-svg': {},
@@ -32,13 +43,19 @@ function harness(file, services = {}) {
     '@/styles/auth-route.styles': { authRouteStyles: {} },
     '@/styles/intro.styles': { introStyles: {} }, '@/styles/auth-theme': { authColors: {} },
     '@/services/auth': services,
-    '@/services/google-auth': { signInWithGoogle: services.signInWithGoogle },
+    '@/services/google-auth': { signInWithGoogle: services.signInWithGoogle,
+      isGoogleSignInAvailableInBuild: services.isGoogleSignInAvailableInBuild ?? (() => true) },
   };
   const exports = {};
   const source = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
   const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   vm.runInNewContext(code, { exports, require: (name) => name.startsWith('@/assets/') ? {} : imports[name] });
-  return { routes, mounted, updateCount: () => updates, render(name, props) { cursor = 0; refCursor = 0; return exports[name](props); } };
+  return { routes, mounted, updateCount: () => updates, render(name, props) {
+    cursor = 0; refCursor = 0; effectCursor = 0; pendingEffects = [];
+    const tree = exports[name](props);
+    pendingEffects.forEach((effect) => effect());
+    return tree;
+  } };
 }
 function nodes(tree) {
   if (!tree || typeof tree !== 'object') return [];
@@ -52,6 +69,34 @@ const field = (tree, label) => nodes(tree).find((node) => node.type === 'AuthTex
 const modal = (tree) => nodes(tree).find((node) => node.type?.name === 'ForgotPasswordModal');
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
+test('The Android test build omits Google on both auth forms and keeps email/password login usable', async () => {
+  const calls = [];
+  const h = harness('src/components/auth-route-screen.tsx', {
+    isGoogleSignInAvailableInBuild: () => false,
+    signInWithPhotoSync: async (...args) => { calls.push(args); return {}; },
+    signInWithGoogle: () => { throw new Error('Google must not be called'); },
+  });
+  for (const variant of ['create', 'login']) {
+    const form = h.render('AuthRouteScreen', { variant });
+    assert.equal(button(form, 'Sign in with Google'), undefined);
+    assert.ok(field(form, 'Email'));
+    assert.ok(field(form, 'Password'));
+  }
+  const render = () => h.render('AuthRouteScreen', { variant: 'login' });
+  field(render(), 'Email').props.onChangeText('client@example.test');
+  field(render(), 'Password').props.onChangeText('fixture-password');
+  await button(render(), 'Login').props.onPress();
+  assert.deepEqual(calls, [['client@example.test', 'fixture-password']]);
+});
+
+test('Normal Android and web keep the Google button while iOS retains its existing auth form', () => {
+  for (const platform of ['android', 'web', 'ios']) {
+    const h = harness('src/components/auth-route-screen.tsx', {}, { platform });
+    const form = h.render('AuthRouteScreen', { variant: 'login' });
+    assert.equal(Boolean(button(form, 'Sign in with Google')), platform !== 'ios');
+  }
+});
+
 for (const route of ['/home', '/photographer']) {
   test(`Login preserves entered values and pending controls, leaving ${route} navigation to the root`, async () => {
     const calls = []; let finish;
@@ -59,7 +104,7 @@ for (const route of ['/home', '/photographer']) {
       calls.push(args); return new Promise((resolve) => { finish = resolve; });
     } });
     const render = () => h.render('AuthRouteScreen', { variant: 'login' });
-    field(render(), 'Email or Username').props.onChangeText('alex');
+    field(render(), 'Email').props.onChangeText('alex');
     field(render(), 'Password').props.onChangeText('private-test-value');
     const pending = button(render(), 'Login').props.onPress();
     assert.deepEqual(calls, [['alex', 'private-test-value']]);
@@ -166,11 +211,11 @@ test('Password reset keeps email prefill, exposes failures in the dialog, and cl
   let response = { message: 'Please enter a valid email address.' }; const calls = [];
   const h = harness('src/components/auth-route-screen.tsx', { sendPasswordResetEmail: async (...args) => { calls.push(args); return response; } });
   const render = () => h.render('AuthRouteScreen', { variant: 'login' });
-  field(render(), 'Email or Username').props.onChangeText('alex');
+  field(render(), 'Email').props.onChangeText('alex');
   button(render(), 'Forgot password?').props.onPress();
   assert.equal(modal(render()).props.email, '');
   modal(render()).props.onClose();
-  field(render(), 'Email or Username').props.onChangeText('alex@example.test');
+  field(render(), 'Email').props.onChangeText('alex@example.test');
   button(render(), 'Forgot password?').props.onPress();
   assert.equal(modal(render()).props.email, 'alex@example.test');
   await modal(render()).props.onSubmit();
@@ -180,7 +225,7 @@ test('Password reset keeps email prefill, exposes failures in the dialog, and cl
   response = { message: 'Password reset email sent. Please check your inbox.' };
   await modal(render()).props.onSubmit();
   assert.equal(modal(render()).props.visible, false);
-  assert.deepEqual(calls.at(-1), ['alex@example.test', 'photosync://reset-password']);
+  assert.deepEqual(calls.at(-1), ['alex@example.test', 'app']);
 });
 
 for (const creating of [false, true]) {

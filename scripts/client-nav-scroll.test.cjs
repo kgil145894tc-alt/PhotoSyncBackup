@@ -249,6 +249,7 @@ test('Booking lists, details and profile forward vertical scroll handlers while 
     '@/styles/client-profile.styles': { clientProfileStyles: {} },
     '@/components/keyboard-form-scroll-view': { KeyboardFormScrollView: 'ScrollView' },
     '@/styles/client-bookings.styles': { clientBookingsStyles: {} },
+    '@/features/messaging/messaging-entry': { MessagingEntry: 'MessagingEntry' },
     '@/data/service-catalog': { fallbackPortraitPackages: [] }, '@/services/admin-bookings': {},
   };
   const onScroll = () => {}, onLayout = () => {}, onContentSizeChange = () => {};

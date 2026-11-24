@@ -1,0 +1,2126 @@
+-- Generated from scripts/staging-bootstrap.manifest.json for an empty PhotoSync staging project.
+-- Keep messaging disabled. Never run on the production project or an existing application schema.
+begin;
+do $$ begin if to_regclass('public.profiles') is not null or exists(select 1 from auth.users) then raise exception 'Fresh staging bootstrap requires an empty application database.'; end if; end $$;
+-- docs/supabase-schema.sql
+create table if not exists public.profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  role text not null default 'client' check (role in ('client', 'admin')),
+  avatar_url text,
+  email text,
+  full_name text,
+  phone text,
+  username text,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.services (
+  id uuid primary key default gen_random_uuid(),
+  slug text unique,
+  name text not null,
+  description text,
+  duration_minutes integer,
+  buffer_minutes integer not null default 30,
+  minimum_notice_days integer not null default 1,
+  price numeric(10, 2),
+  is_active boolean not null default true,
+  archived_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.packages (
+  id uuid primary key default gen_random_uuid(),
+  service_id uuid not null references public.services(id) on delete cascade,
+  name text not null,
+  badge text,
+  price numeric(10, 2) not null,
+  inclusions text[] not null default '{}',
+  is_active boolean not null default true,
+  archived_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.bookings (
+  id uuid primary key default gen_random_uuid(),
+  client_id uuid not null references public.profiles(id) on delete cascade,
+  service_id uuid references public.services(id),
+  package_id uuid references public.packages(id),
+  contact_name text,
+  contact_email text,
+  contact_phone text,
+  booking_date date not null,
+  start_time time not null,
+  end_time time not null,
+  status text not null default 'pending' check (status in ('pending', 'confirmed', 'completed', 'rejected', 'cancelled', 'expired')),
+  rejection_reason text,
+  notes text,
+  people_count text,
+  shoot_location text,
+  session_theme text,
+  special_requests text,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.time_slots (
+  id uuid primary key default gen_random_uuid(),
+  slot_date date not null,
+  start_time time not null,
+  end_time time not null,
+  status text not null default 'available' check (status in ('available', 'unavailable')),
+  reason text,
+  created_at timestamptz not null default now(),
+  unique (slot_date, start_time, end_time)
+);
+
+create table if not exists public.notifications (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  booking_id uuid references public.bookings(id) on delete cascade,
+  title text not null,
+  message text not null,
+  is_read boolean not null default false,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.audit_logs (
+  id uuid primary key default gen_random_uuid(),
+  actor_id uuid references public.profiles(id) on delete set null,
+  action text not null,
+  entity_type text not null,
+  entity_id text,
+  metadata jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.booking_status_history (
+  id uuid primary key default gen_random_uuid(),
+  booking_id uuid not null references public.bookings(id) on delete cascade,
+  status text not null check (status in ('pending', 'confirmed', 'completed', 'rejected', 'cancelled', 'expired')),
+  changed_by uuid references public.profiles(id) on delete set null,
+  reason text,
+  metadata jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+
+insert into public.booking_status_history (booking_id, status, changed_by, reason, metadata, created_at)
+select
+  b.id,
+  b.status,
+  null,
+  b.rejection_reason,
+  jsonb_build_object(
+    'bookingDate', b.booking_date,
+    'startTime', b.start_time,
+    'endTime', b.end_time,
+    'backfilled', true
+  ),
+  b.created_at
+from public.bookings b
+where not exists (
+  select 1
+  from public.booking_status_history h
+  where h.booking_id = b.id
+);
+
+create extension if not exists btree_gist;
+
+alter table public.bookings
+drop constraint if exists no_overlapping_confirmed_bookings;
+
+alter table public.bookings
+add constraint no_overlapping_confirmed_bookings
+exclude using gist (
+  tsrange(
+    (booking_date + start_time)::timestamp,
+    (booking_date + end_time)::timestamp,
+    '[)'
+  ) with &&
+)
+where (status = 'confirmed');
+
+create table if not exists public.studio_settings (
+  id boolean primary key default true,
+  studio_name text not null default 'PhotoSync Studio',
+  studio_address text,
+  contact_phone text,
+  contact_email text,
+  default_shoot_location text,
+  business_hours text,
+  updated_at timestamptz not null default now(),
+  constraint studio_settings_singleton check (id)
+);
+
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  insert into public.profiles (id, role, email, full_name, username)
+  values (
+    new.id,
+    'client',
+    lower(new.email),
+    new.raw_user_meta_data ->> 'full_name',
+    lower(nullif(trim(new.raw_user_meta_data ->> 'username'), ''))
+  )
+  on conflict (id) do update
+  set
+    email = coalesce(excluded.email, public.profiles.email),
+    full_name = coalesce(excluded.full_name, public.profiles.full_name),
+    username = coalesce(excluded.username, public.profiles.username);
+
+  return new;
+end;
+$$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+
+create trigger on_auth_user_created
+after insert on auth.users
+for each row execute procedure public.handle_new_user();
+
+create or replace function public.is_admin(user_id uuid default auth.uid())
+returns boolean
+language sql
+security definer
+stable
+set search_path = public
+as $$
+  select exists (
+    select 1
+    from public.profiles
+    where id = user_id
+      and role = 'admin'
+  );
+$$;
+
+alter table public.profiles enable row level security;
+alter table public.services enable row level security;
+alter table public.packages enable row level security;
+alter table public.bookings enable row level security;
+alter table public.time_slots enable row level security;
+alter table public.notifications enable row level security;
+alter table public.audit_logs enable row level security;
+alter table public.booking_status_history enable row level security;
+alter table public.studio_settings enable row level security;
+
+create policy "Users can read their own profile"
+on public.profiles for select
+to authenticated
+using (auth.uid() = id);
+
+create policy "Admins can read all profiles"
+on public.profiles for select
+to authenticated
+using (public.is_admin());
+
+create policy "Users can update their own profile without changing role"
+on public.profiles for update
+to authenticated
+using (auth.uid() = id)
+with check (
+  auth.uid() = id
+  and role = (select role from public.profiles where id = auth.uid())
+);
+
+create policy "Users can insert their own client profile"
+on public.profiles for insert
+to authenticated
+with check (
+  auth.uid() = id
+  and role = 'client'
+);
+
+create unique index if not exists profiles_username_unique_idx
+on public.profiles (lower(username))
+where username is not null and username <> '';
+
+create policy "Active services are public"
+on public.services for select
+to anon, authenticated
+using (is_active = true);
+
+create policy "Active packages are public"
+on public.packages for select
+to anon, authenticated
+using (is_active = true);
+
+create policy "Admins can manage services"
+on public.services for all
+to authenticated
+using (public.is_admin())
+with check (public.is_admin());
+
+create policy "Admins can manage packages"
+on public.packages for all
+to authenticated
+using (public.is_admin())
+with check (public.is_admin());
+
+create policy "Clients can create their own bookings"
+on public.bookings for insert
+to authenticated
+with check (auth.uid() = client_id);
+
+create policy "Clients can read their own bookings"
+on public.bookings for select
+to authenticated
+using (auth.uid() = client_id);
+
+create policy "Admins can read all bookings"
+on public.bookings for select
+to authenticated
+using (public.is_admin());
+
+create policy "Admins can update booking status"
+on public.bookings for update
+to authenticated
+using (public.is_admin())
+with check (public.is_admin());
+
+create policy "Clients can cancel their own bookings"
+on public.bookings for update
+to authenticated
+using (
+  auth.uid() = client_id
+  and status = 'pending'
+)
+with check (
+  auth.uid() = client_id
+  and status = 'cancelled'
+);
+
+create policy "Clients can reschedule their own bookings"
+on public.bookings for update
+to authenticated
+using (
+  auth.uid() = client_id
+  and status in ('pending', 'confirmed')
+)
+with check (
+  auth.uid() = client_id
+  and status = 'pending'
+);
+
+create policy "Clients can expire their own pending bookings"
+on public.bookings for update
+to authenticated
+using (
+  auth.uid() = client_id
+  and status = 'pending'
+  and (booking_date + start_time) < (clock_timestamp() at time zone 'Asia/Manila')
+)
+with check (
+  auth.uid() = client_id
+  and status = 'expired'
+);
+
+create policy "Time slots are readable by signed-in users"
+on public.time_slots for select
+to authenticated
+using (true);
+
+create policy "Admins can manage time slots"
+on public.time_slots for all
+to authenticated
+using (public.is_admin())
+with check (public.is_admin());
+
+create policy "Users can read their own notifications"
+on public.notifications for select
+to authenticated
+using (auth.uid() = user_id);
+
+create policy "Users can update their own notifications"
+on public.notifications for update
+to authenticated
+using (auth.uid() = user_id)
+with check (auth.uid() = user_id);
+
+create policy "Clients can create admin booking notifications"
+on public.notifications for insert
+to authenticated
+with check (
+  exists (
+    select 1
+    from public.bookings b
+    join public.profiles recipient on recipient.id = notifications.user_id
+    where b.id = notifications.booking_id
+      and b.client_id = auth.uid()
+      and recipient.role = 'admin'
+  )
+);
+
+create policy "Admins can create client booking notifications"
+on public.notifications for insert
+to authenticated
+with check (
+  exists (
+    select 1
+    from public.bookings b
+    where b.id = notifications.booking_id
+      and b.client_id = notifications.user_id
+  )
+  and public.is_admin()
+);
+
+create policy "Admins can read audit logs"
+on public.audit_logs for select
+to authenticated
+using (public.is_admin());
+
+create policy "Admins can create audit logs"
+on public.audit_logs for insert
+to authenticated
+with check (public.is_admin());
+
+create policy "Clients can read their own booking status history"
+on public.booking_status_history for select
+to authenticated
+using (
+  exists (
+    select 1
+    from public.bookings b
+    where b.id = booking_status_history.booking_id
+      and b.client_id = auth.uid()
+  )
+);
+
+create policy "Admins can read booking status history"
+on public.booking_status_history for select
+to authenticated
+using (public.is_admin());
+
+create policy "Users can create status history for their own bookings"
+on public.booking_status_history for insert
+to authenticated
+with check (
+  changed_by = auth.uid()
+  and exists (
+    select 1
+    from public.bookings b
+    where b.id = booking_status_history.booking_id
+      and b.client_id = auth.uid()
+  )
+);
+
+create policy "Admins can create booking status history"
+on public.booking_status_history for insert
+to authenticated
+with check (
+  public.is_admin()
+  and changed_by = auth.uid()
+);
+
+create policy "Admins can manage studio settings"
+on public.studio_settings for all
+to authenticated
+using (public.is_admin())
+with check (public.is_admin());
+
+create policy "Signed in users can read studio settings"
+on public.studio_settings for select
+to authenticated
+using (true);
+
+-- docs/supabase-services-packages.sql
+alter table public.services
+add column if not exists slug text;
+
+alter table public.services add column if not exists archived_at timestamptz;
+alter table public.packages add column if not exists archived_at timestamptz;
+
+alter table public.packages
+add column if not exists badge text;
+
+alter table public.services
+add column if not exists buffer_minutes integer not null default 30;
+
+alter table public.services
+add column if not exists minimum_notice_days integer not null default 1;
+
+create unique index if not exists services_slug_key
+on public.services (slug);
+
+create unique index if not exists packages_service_name_key
+on public.packages (service_id, name);
+
+drop policy if exists "Admins can manage services" on public.services;
+create policy "Admins can manage services"
+on public.services for all
+to authenticated
+using (exists (select 1 from public.profiles where id = auth.uid() and role = 'admin'))
+with check (exists (select 1 from public.profiles where id = auth.uid() and role = 'admin'));
+
+drop policy if exists "Admins can manage packages" on public.packages;
+create policy "Admins can manage packages"
+on public.packages for all
+to authenticated
+using (exists (select 1 from public.profiles where id = auth.uid() and role = 'admin'))
+with check (exists (select 1 from public.profiles where id = auth.uid() and role = 'admin'));
+
+update public.services
+set slug = case name
+  when 'Portrait Photography' then 'portrait-photography'
+  when 'Wedding Photography' then 'wedding-photography'
+  when 'Event Photography' then 'event-photography'
+  when 'Graduation Photography' then 'graduation-photography'
+  when 'Family Photography' then 'family-photography'
+  when 'Videography' then 'videography'
+  else slug
+end
+where slug is null
+  and name in (
+    'Portrait Photography',
+    'Wedding Photography',
+    'Event Photography',
+    'Graduation Photography',
+    'Family Photography',
+    'Videography'
+  );
+
+insert into public.services (slug, name, description, duration_minutes, buffer_minutes, minimum_notice_days, price, is_active)
+values
+  ('portrait-photography', 'Portrait Photography', 'Individual, family and creative portraits.', 60, 30, 1, 500, true),
+  ('wedding-photography', 'Wedding Photography', 'Timeless photos for your love story.', 180, 30, 7, 800, true),
+  ('event-photography', 'Event Photography', 'Birthdays, debuts, corporate events, and more.', 120, 30, 3, 700, true),
+  ('graduation-photography', 'Graduation Photography', 'Capture the moments behind your achievement.', 90, 30, 3, 1000, true),
+  ('family-photography', 'Family Photography', 'Meaningful portraits with the people you love.', 90, 30, 2, 900, true),
+  ('videography', 'Videography', 'Relive your special moments through film.', 120, 30, 3, 1200, true)
+on conflict (slug) where archived_at is null do update set
+  name = excluded.name,
+  description = excluded.description,
+  duration_minutes = excluded.duration_minutes,
+  buffer_minutes = excluded.buffer_minutes,
+  minimum_notice_days = excluded.minimum_notice_days,
+  price = excluded.price,
+  is_active = excluded.is_active;
+
+with portrait_service as (
+  select id from public.services where slug = 'portrait-photography' and archived_at is null
+)
+insert into public.packages (service_id, name, badge, price, inclusions, is_active)
+select
+  portrait_service.id,
+  package_data.name,
+  package_data.badge,
+  package_data.price,
+  package_data.inclusions,
+  true
+from portrait_service
+cross join (
+  values
+    ('Basic Portrait Package', 'Most Preferred', 500::numeric, array['1 hour session', '3 hard copies', '15 edited photos', 'Soft copy (high resolution)']),
+    ('Couple Portrait Package', null, 800::numeric, array['1 hour session', '2 outfit', '10 edited photos', 'Soft copy high-resolution']),
+    ('Standard Portrait Package', null, 1000::numeric, array['1-2 hours session', '10 hard copies', '20 edited photos', 'Soft copy (high resolution)']),
+    ('Group Portrait Package', null, 1850::numeric, array['1-2 hours session', 'Individual Shots', '10 printed photos', '20 edited photos', 'Soft copy (high resolution)']),
+    ('Premium Portrait Package', null, 2000::numeric, array['2-3 hours session', '30 edited photos', '20 printed photos', '1 album', '15 poses', 'Soft copy (high resolution)'])
+) as package_data(name, badge, price, inclusions)
+on conflict (service_id, name) where archived_at is null do update set
+  badge = excluded.badge,
+  price = excluded.price,
+  inclusions = excluded.inclusions,
+  is_active = excluded.is_active;
+
+-- docs/supabase-catalog-archives.sql
+alter table public.services add column if not exists archived_at timestamptz;
+alter table public.packages add column if not exists archived_at timestamptz;
+
+-- Names/slugs can be reused after deletion, without touching historical IDs.
+do $$ begin
+  if exists (select 1 from pg_index where indexrelid = to_regclass('public.services_slug_key') and indpred is null) then
+    alter table public.services drop constraint if exists services_slug_key;
+    drop index if exists public.services_slug_key;
+  end if;
+  if exists (select 1 from pg_index where indexrelid = to_regclass('public.packages_service_name_key') and indpred is null) then
+    alter table public.packages drop constraint if exists packages_service_name_key;
+    drop index if exists public.packages_service_name_key;
+  end if;
+  if not exists (select 1 from pg_constraint where conrelid = 'public.services'::regclass and conname = 'services_archive_inactive') then
+    alter table public.services add constraint services_archive_inactive check (archived_at is null or not is_active);
+  end if;
+  if not exists (select 1 from pg_constraint where conrelid = 'public.packages'::regclass and conname = 'packages_archive_inactive') then
+    alter table public.packages add constraint packages_archive_inactive check (archived_at is null or not is_active);
+  end if;
+end; $$;
+create unique index if not exists services_slug_key on public.services(slug) where archived_at is null;
+create unique index if not exists packages_service_name_key on public.packages(service_id, name) where archived_at is null;
+
+-- Deleted records keep their IDs and history. A stale edit cannot restore them.
+create or replace function public.guard_catalog_archive()
+returns trigger language plpgsql security definer set search_path = pg_catalog as $$
+begin
+  if old.archived_at is not null and
+    (new.archived_at is distinct from old.archived_at or new.is_active) then
+    raise exception 'This item has been deleted. Create a new item instead.' using errcode = '23514';
+  end if;
+  if old.archived_at is null and new.archived_at is not null then
+    if tg_table_name = 'services' then
+      if exists (select 1 from public.bookings b where b.service_id = old.id
+        or b.package_id in (select p.id from public.packages p where p.service_id = old.id)) then
+        raise exception 'This service has existing bookings and cannot be deleted.' using errcode = '23514';
+      end if;
+      -- Lock parent before children, also protecting concurrent booking inserts.
+      perform p.id from public.packages p where p.service_id = old.id order by p.id for update;
+      update public.packages set archived_at = new.archived_at, is_active = false
+        where service_id = old.id and archived_at is null;
+    elsif exists (select 1 from public.bookings b where b.package_id = old.id) then
+      raise exception 'This package has existing bookings and cannot be deleted.' using errcode = '23514';
+    end if;
+    new.is_active := false;
+  end if;
+  return new;
+end; $$;
+revoke all on function public.guard_catalog_archive() from public, anon, authenticated;
+drop trigger if exists services_archive_guard on public.services;
+create trigger services_archive_guard before update on public.services
+for each row execute function public.guard_catalog_archive();
+drop trigger if exists packages_archive_guard on public.packages;
+create trigger packages_archive_guard before update on public.packages
+for each row execute function public.guard_catalog_archive();
+
+-- Share locks conflict with archival updates and are held through commit.
+-- Historical booking status updates do not run this trigger.
+create or replace function public.guard_archived_catalog_reference()
+returns trigger language plpgsql security definer set search_path = pg_catalog as $$
+declare archived timestamptz; parent_id uuid;
+begin
+  parent_id := new.service_id;
+  if parent_id is not null then
+    select s.archived_at into archived from public.services s where s.id = parent_id for share;
+    if archived is not null then
+      raise exception 'This service has been deleted. Choose another service.' using errcode = '23514';
+    end if;
+  end if;
+  if tg_table_name = 'bookings' then
+    if new.package_id is not null then
+      -- Also check the package's parent if a booking omitted/mismatched service_id.
+      select p.service_id into parent_id from public.packages p where p.id = new.package_id;
+      if parent_id is distinct from new.service_id then
+        select s.archived_at into archived from public.services s where s.id = parent_id for share;
+        if archived is not null then
+          raise exception 'This service has been deleted. Choose another service.' using errcode = '23514';
+        end if;
+      end if;
+      select p.archived_at into archived from public.packages p where p.id = new.package_id for share;
+      if archived is not null then
+        raise exception 'This package has been deleted. Choose another package.' using errcode = '23514';
+      end if;
+    end if;
+  end if;
+  return new;
+end; $$;
+revoke all on function public.guard_archived_catalog_reference() from public, anon, authenticated;
+drop trigger if exists bookings_archived_catalog_guard on public.bookings;
+create trigger bookings_archived_catalog_guard before insert or update of service_id, package_id on public.bookings
+for each row execute function public.guard_archived_catalog_reference();
+drop trigger if exists packages_archived_parent_guard on public.packages;
+create trigger packages_archived_parent_guard before insert or update of service_id on public.packages
+for each row execute function public.guard_archived_catalog_reference();
+
+create or replace function public.archive_catalog_item(p_entity text, p_id uuid)
+returns boolean language plpgsql security definer set search_path = pg_catalog as $$
+declare archived timestamptz; parent_id uuid; archive_time timestamptz := statement_timestamp();
+begin
+  if auth.uid() is null or not exists
+    (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'admin') then
+    raise exception 'Admin access required' using errcode = '42501';
+  end if;
+  if p_entity = 'service' then
+    select s.archived_at into archived from public.services s where s.id = p_id for update;
+    if not found then return false; end if;
+    if archived is not null then return true; end if;
+    update public.services set archived_at = archive_time, is_active = false where id = p_id;
+  elsif p_entity = 'package' then
+    select p.service_id into parent_id from public.packages p where p.id = p_id;
+    perform s.id from public.services s where s.id = parent_id for share;
+    select p.archived_at into archived from public.packages p where p.id = p_id for update;
+    if not found then return false; end if;
+    if archived is not null then return true; end if;
+    update public.packages set archived_at = archive_time, is_active = false where id = p_id;
+  else
+    raise exception 'Invalid catalog entity' using errcode = '22023';
+  end if;
+  insert into public.audit_logs(actor_id, action, entity_type, entity_id, metadata)
+    values(auth.uid(), p_entity || '.archived', p_entity, p_id::text,
+      jsonb_build_object('archivedAt', archive_time, 'isActive', false));
+  return true;
+end; $$;
+revoke all on function public.archive_catalog_item(text, uuid) from public, anon;
+grant execute on function public.archive_catalog_item(text, uuid) to authenticated;
+
+-- docs/supabase-service-images.sql
+alter table public.services
+add column if not exists image_url text;
+
+alter table public.packages
+add column if not exists image_url text;
+
+insert into storage.buckets (id, name, public)
+values ('service-images', 'service-images', true)
+on conflict (id) do update set
+  public = excluded.public;
+
+drop policy if exists "Service images are public" on storage.objects;
+create policy "Service images are public"
+on storage.objects for select
+to public
+using (bucket_id = 'service-images');
+
+drop policy if exists "Admins can upload service images" on storage.objects;
+create policy "Admins can upload service images"
+on storage.objects for insert
+to authenticated
+with check (
+  bucket_id = 'service-images'
+  and exists (
+    select 1
+    from public.profiles
+    where id = auth.uid()
+      and role = 'admin'
+  )
+);
+
+drop policy if exists "Admins can update service images" on storage.objects;
+create policy "Admins can update service images"
+on storage.objects for update
+to authenticated
+using (
+  bucket_id = 'service-images'
+  and exists (
+    select 1
+    from public.profiles
+    where id = auth.uid()
+      and role = 'admin'
+  )
+)
+with check (
+  bucket_id = 'service-images'
+  and exists (
+    select 1
+    from public.profiles
+    where id = auth.uid()
+      and role = 'admin'
+  )
+);
+
+drop policy if exists "Admins can delete service images" on storage.objects;
+create policy "Admins can delete service images"
+on storage.objects for delete
+to authenticated
+using (
+  bucket_id = 'service-images'
+  and exists (
+    select 1
+    from public.profiles
+    where id = auth.uid()
+      and role = 'admin'
+  )
+);
+
+-- docs/supabase-profile-images.sql
+alter table public.profiles
+add column if not exists avatar_url text;
+
+insert into storage.buckets (id, name, public)
+values ('profile-images', 'profile-images', true)
+on conflict (id) do update set
+  public = excluded.public;
+
+drop policy if exists "Profile images are public" on storage.objects;
+create policy "Profile images are public"
+on storage.objects for select
+to public
+using (bucket_id = 'profile-images');
+
+drop policy if exists "Users can upload their own profile images" on storage.objects;
+create policy "Users can upload their own profile images"
+on storage.objects for insert
+to authenticated
+with check (
+  bucket_id = 'profile-images'
+  and split_part(name, '/', 1) = auth.uid()::text
+);
+
+drop policy if exists "Users can update their own profile images" on storage.objects;
+create policy "Users can update their own profile images"
+on storage.objects for update
+to authenticated
+using (
+  bucket_id = 'profile-images'
+  and split_part(name, '/', 1) = auth.uid()::text
+)
+with check (
+  bucket_id = 'profile-images'
+  and split_part(name, '/', 1) = auth.uid()::text
+);
+
+drop policy if exists "Users can delete their own profile images" on storage.objects;
+create policy "Users can delete their own profile images"
+on storage.objects for delete
+to authenticated
+using (
+  bucket_id = 'profile-images'
+  and split_part(name, '/', 1) = auth.uid()::text
+);
+
+-- docs/supabase-booking-conflicts.sql
+create unique index if not exists bookings_active_slot_key
+on public.bookings (booking_date, start_time, end_time)
+where status in ('pending', 'confirmed');
+
+create or replace function public.get_active_booking_slots(
+  p_booking_date date,
+  p_excluded_booking_id uuid default null
+)
+returns table (
+  id uuid,
+  start_time time,
+  end_time time
+)
+language sql
+security definer
+set search_path = public
+as $$
+  select bookings.id, bookings.start_time, bookings.end_time
+  from public.bookings
+  where bookings.booking_date = p_booking_date
+    and bookings.status in ('pending', 'confirmed')
+    and (
+      p_excluded_booking_id is null
+      or bookings.id <> p_excluded_booking_id
+    );
+$$;
+
+revoke all on function public.get_active_booking_slots(date, uuid) from public;
+grant execute on function public.get_active_booking_slots(date, uuid) to authenticated;
+
+-- docs/supabase-calendar-date-guards.sql
+-- Apply after supabase-calendar.sql, on existing and new projects.
+-- Preserves historical rows. Uses the same studio timezone as calendar-date-guards.ts.
+
+create or replace function public.guard_calendar_slot_date()
+returns trigger
+language plpgsql
+set search_path = pg_catalog
+as $$
+declare
+  studio_now timestamp := clock_timestamp() at time zone 'Asia/Manila';
+  full_day_closure boolean;
+begin
+  -- Guard the original record too: an UPDATE cannot move a historical row forward.
+  if tg_op in ('UPDATE', 'DELETE') then
+    if old.slot_date < studio_now::date then
+      raise exception using errcode = '23514', message = 'Past dates are read-only. Select today or a future date.';
+    end if;
+  end if;
+  if tg_op = 'DELETE' then
+    return old;
+  end if;
+
+  if new.slot_date < studio_now::date then
+    raise exception using errcode = '23514', message = 'Past dates are read-only. Select today or a future date.';
+  end if;
+  if new.start_time >= new.end_time then
+    raise exception using errcode = '23514', message = 'End time must be later than start time.';
+  end if;
+
+  -- This existing sentinel closes a whole day, including today's remaining time.
+  full_day_closure := new.status = 'unavailable'
+    and new.start_time = time '00:00:00' and new.end_time = time '23:59:00';
+  if new.slot_date = studio_now::date and not full_day_closure
+    and new.start_time <= studio_now::time then
+    raise exception using errcode = '23514', message = 'This start time has already passed. Choose a later time.';
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists guard_calendar_slot_date on public.time_slots;
+create trigger guard_calendar_slot_date
+before insert or update or delete on public.time_slots
+for each row execute function public.guard_calendar_slot_date();
+
+-- docs/supabase-calendar-summaries.sql
+create index if not exists time_slots_summary_date_idx on public.time_slots(slot_date);
+
+-- Aggregate before PostgREST's row limit; preserve each caller's existing RLS.
+create or replace function public.get_calendar_day_summaries(p_month date)
+returns table(date date, has_available boolean, has_booked boolean, has_full_day_unavailable boolean, has_unavailable boolean)
+language plpgsql stable security invoker set search_path = pg_catalog as $$
+declare month_end date;
+begin
+  if auth.uid() is null then raise exception 'Authentication required' using errcode = '42501'; end if;
+  if p_month is null or extract(day from p_month) <> 1 then
+    raise exception 'A month must start on its first day' using errcode = '22023';
+  end if;
+  month_end := (p_month + interval '1 month')::date;
+  return query
+  select flags.day, bool_or(flags.available), bool_or(flags.booked), bool_or(flags.closed), bool_or(flags.unavailable)
+  from (
+    select b.booking_date as day, false as available, true as booked, false as closed, false as unavailable
+    from public.bookings b where b.status = 'confirmed' and b.booking_date >= p_month and b.booking_date < month_end
+    union all
+    select s.slot_date, s.status = 'available', false,
+      s.status = 'unavailable' and s.start_time = time '00:00' and s.end_time = time '23:59', s.status = 'unavailable'
+    from public.time_slots s where s.slot_date >= p_month and s.slot_date < month_end
+  ) flags
+  group by flags.day order by flags.day;
+end;
+$$;
+revoke all on function public.get_calendar_day_summaries(date) from public, anon;
+grant execute on function public.get_calendar_day_summaries(date) to authenticated;
+
+-- docs/supabase-booking-expiration.sql
+-- Keep the existing client/owner scope, using the studio clock for due requests.
+alter policy "Clients can expire their own pending bookings" on public.bookings
+using (
+  auth.uid() = client_id
+  and status = 'pending'
+  and (booking_date + start_time) < (clock_timestamp() at time zone 'Asia/Manila')
+);
+
+create or replace function public.expire_past_pending_bookings()
+returns integer
+language plpgsql
+security invoker
+set search_path = pg_catalog
+as $$
+declare
+  actor_id uuid := auth.uid();
+  expired_at timestamptz := clock_timestamp();
+  studio_now timestamp := expired_at at time zone 'Asia/Manila';
+  expired_count integer;
+begin
+  if actor_id is null then
+    raise exception 'Please sign in before checking bookings.' using errcode = '42501';
+  end if;
+
+  -- UPDATE/RETURNING is the only source of history rows. Concurrent calls cannot
+  -- write history twice; a history failure rolls the status updates back too.
+  with expired as (
+    update public.bookings
+    set status = 'expired'
+    where status = 'pending'
+      and (booking_date, start_time) < (studio_now::date, studio_now::time)
+      and (client_id = actor_id or (select public.is_admin()))
+    returning id, booking_date, start_time, end_time
+  )
+  insert into public.booking_status_history (booking_id, status, changed_by, reason, metadata, created_at)
+  select id, 'expired', actor_id,
+    'Booking request expired after the scheduled start time passed.',
+    jsonb_build_object('bookingDate', booking_date, 'startTime', start_time,
+      'endTime', end_time, 'expiredAt', expired_at), expired_at
+  from expired;
+
+  get diagnostics expired_count = row_count;
+  return expired_count;
+end;
+$$;
+
+revoke all on function public.expire_past_pending_bookings() from public, anon;
+grant execute on function public.expire_past_pending_bookings() to authenticated;
+
+-- docs/supabase-studio-settings.sql
+create table if not exists public.studio_settings (
+  id boolean primary key default true,
+  studio_name text not null default 'PhotoSync Studio',
+  studio_address text,
+  contact_phone text,
+  contact_email text,
+  default_shoot_location text,
+  business_hours text,
+  updated_at timestamptz not null default now(),
+  constraint studio_settings_singleton check (id)
+);
+
+alter table public.studio_settings enable row level security;
+
+drop policy if exists "Admins can manage studio settings" on public.studio_settings;
+create policy "Admins can manage studio settings"
+on public.studio_settings for all
+to authenticated
+using (exists (select 1 from public.profiles where id = auth.uid() and role = 'admin'))
+with check (exists (select 1 from public.profiles where id = auth.uid() and role = 'admin'));
+
+drop policy if exists "Signed in users can read studio settings" on public.studio_settings;
+create policy "Signed in users can read studio settings"
+on public.studio_settings for select
+to authenticated
+using (true);
+
+insert into public.studio_settings (id, studio_name)
+values (true, 'PhotoSync Studio')
+on conflict (id) do nothing;
+
+-- docs/supabase-admin-notification-rpc.sql
+create or replace function public.create_admin_booking_notification(
+  p_booking_id uuid,
+  p_title text,
+  p_message text
+)
+returns void
+language sql
+security definer
+set search_path = public
+as $$
+  insert into public.notifications (booking_id, title, message, user_id)
+  select p_booking_id, p_title, p_message, profiles.id
+  from public.profiles
+  join public.bookings on bookings.id = p_booking_id
+  where profiles.role = 'admin'
+    and bookings.client_id = auth.uid();
+$$;
+
+grant execute on function public.create_admin_booking_notification(uuid, text, text) to authenticated;
+
+-- docs/supabase-scheduled-booking-reminders.sql
+-- Existing reminder rows are preserved. Concurrent app/job inserts are deduped
+-- atomically by the partial unique index, not by a check-then-insert race.
+create unique index if not exists notifications_booking_reminder_key
+on public.notifications(user_id, booking_id) where title = 'Booking reminder';
+
+create or replace function public.generate_booking_reminders(
+  p_recipient uuid default null, p_now timestamptz default statement_timestamp()
+) returns integer language plpgsql security definer set search_path = pg_catalog as $$
+declare inserted_count integer; reminder_date date := (p_now at time zone 'Asia/Manila')::date + 1;
+begin
+  insert into public.notifications (booking_id, title, message, user_id)
+  select b.id, 'Booking reminder',
+    case when recipient.role = 'admin' then
+      concat(coalesce(b.contact_name, client.full_name, 'A client'), ' has a ', coalesce(pkg.name, 'booking'),
+        ' appointment tomorrow at ', to_char(b.start_time, 'FMHH12:MI AM'), '.')
+    else concat('Your ', coalesce(pkg.name, 'booking'), ' appointment is tomorrow at ',
+        to_char(b.start_time, 'FMHH12:MI AM'), '.') end,
+    recipient.id
+  from public.bookings b
+  join public.profiles recipient on (recipient.id = b.client_id or recipient.role = 'admin')
+  left join public.profiles client on client.id = b.client_id
+  left join public.packages pkg on pkg.id = b.package_id
+  where b.status = 'confirmed' and b.booking_date = reminder_date
+    and (p_recipient is null or recipient.id = p_recipient)
+    and not exists (select 1 from public.notifications n
+      where n.user_id = recipient.id and n.booking_id = b.id and n.title = 'Booking reminder')
+  on conflict (user_id, booking_id) where title = 'Booking reminder' do nothing;
+  get diagnostics inserted_count = row_count;
+  return inserted_count;
+end;
+$$;
+revoke all on function public.generate_booking_reminders(uuid, timestamptz) from public, anon, authenticated, service_role;
+
+-- Preserve the existing app API, restricted to the authenticated recipient.
+create or replace function public.ensure_booking_reminder_notifications()
+returns void language plpgsql security definer set search_path = pg_catalog as $$
+begin
+  if auth.uid() is null then raise exception 'Authentication required' using errcode = '42501'; end if;
+  perform public.generate_booking_reminders(auth.uid());
+end;
+$$;
+revoke all on function public.ensure_booking_reminder_notifications() from public, anon;
+grant execute on function public.ensure_booking_reminder_notifications() to authenticated;
+
+create or replace function public.run_scheduled_booking_reminders()
+returns integer language sql security definer set search_path = pg_catalog as $$
+  select public.generate_booking_reminders();
+$$;
+revoke all on function public.run_scheduled_booking_reminders() from public, anon, authenticated;
+grant execute on function public.run_scheduled_booking_reminders() to service_role;
+
+-- docs/supabase-mark-notification-read.sql
+create or replace function public.mark_my_notification_read(
+  p_notification_id uuid
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  updated_count integer;
+begin
+  if auth.uid() is null then
+    return false;
+  end if;
+
+  update public.notifications
+  set is_read = true
+  where id = p_notification_id
+    and user_id = auth.uid();
+
+  get diagnostics updated_count = row_count;
+
+  return updated_count > 0;
+end;
+$$;
+
+grant execute on function public.mark_my_notification_read(uuid) to authenticated;
+
+-- Bulk writes use the same ownership check as individual reads. No user ID
+-- parameter is accepted, so callers cannot mark another account's inbox read.
+create or replace function public.mark_all_my_notifications_read()
+returns integer
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  current_user_id uuid := auth.uid();
+  updated_count integer;
+begin
+  if current_user_id is null then
+    raise exception 'Authentication required' using errcode = '42501';
+  end if;
+
+  update public.notifications
+  set is_read = true
+  where user_id = current_user_id
+    and is_read = false;
+
+  get diagnostics updated_count = row_count;
+  return updated_count;
+end;
+$$;
+
+revoke all on function public.mark_all_my_notifications_read() from public, anon;
+grant execute on function public.mark_all_my_notifications_read() to authenticated;
+
+-- docs/supabase-usernames.sql
+alter table public.profiles
+add column if not exists username text;
+
+create unique index if not exists profiles_username_unique_idx
+on public.profiles (lower(username))
+where username is not null and username <> '';
+
+update public.profiles as profile
+set username = lower(split_part(coalesce(profile.email, profile.id::text), '@', 1))
+where profile.username is null
+  and profile.email is not null
+  and not exists (
+    select 1
+    from public.profiles existing
+    where lower(existing.username) = lower(split_part(profile.email, '@', 1))
+  );
+
+create or replace function public.get_email_for_username(p_username text)
+returns text
+language sql
+security definer
+stable
+set search_path = public
+as $$
+  select email
+  from public.profiles
+  where lower(username) = lower(trim(p_username))
+  limit 1;
+$$;
+
+-- Username is profile display data, never a public email-directory endpoint.
+revoke all on function public.get_email_for_username(text) from public, anon, authenticated;
+
+-- docs/supabase-push-notifications.sql
+create table if not exists public.push_tokens (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  expo_push_token text not null unique,
+  platform text not null check (platform in ('ios', 'android')),
+  created_at timestamptz not null default now(),
+  last_seen_at timestamptz not null default now()
+);
+
+-- NULL is reserved for older registrations. Delivery excludes them until the
+-- device registers again; never guess which login owns an existing token.
+alter table public.push_tokens add column if not exists session_id uuid;
+do $$
+begin
+  if not exists (select 1 from pg_constraint
+    where conrelid = 'public.push_tokens'::regclass and conname = 'push_tokens_session_id_fkey') then
+    alter table public.push_tokens add constraint push_tokens_session_id_fkey
+      foreign key (session_id) references auth.sessions(id) on delete cascade;
+  end if;
+end;
+$$;
+
+alter table public.push_tokens enable row level security;
+
+drop policy if exists "Users can manage their own push tokens" on public.push_tokens;
+create policy "Users can manage their own push tokens"
+on public.push_tokens for all
+to authenticated
+using (auth.uid() = user_id and (session_id is null or session_id = nullif(auth.jwt() ->> 'session_id', '')::uuid))
+with check (auth.uid() = user_id and session_id = nullif(auth.jwt() ->> 'session_id', '')::uuid);
+
+drop policy if exists "Service role can manage all push tokens" on public.push_tokens;
+create policy "Service role can manage all push tokens"
+on public.push_tokens for all
+to service_role
+using (true)
+with check (true);
+
+create index if not exists push_tokens_user_id_idx on public.push_tokens(user_id);
+create index if not exists push_tokens_last_seen_at_idx on public.push_tokens(last_seen_at);
+create index if not exists push_tokens_session_id_idx on public.push_tokens(session_id);
+
+create or replace function public.register_my_push_token(
+  p_expo_push_token text,
+  p_platform text
+)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  current_session_id uuid := nullif(auth.jwt() ->> 'session_id', '')::uuid;
+begin
+  if auth.uid() is null then
+    raise exception 'Authentication required.';
+  end if;
+
+  if p_platform is null or p_platform not in ('ios', 'android') then
+    raise exception 'Unsupported push token platform.';
+  end if;
+
+  if nullif(trim(p_expo_push_token), '') is null then
+    raise exception 'Push token required.';
+  end if;
+
+  -- Lock the session until this registration commits. A simultaneous logout
+  -- then cascades its deletion instead of allowing a token to be recreated.
+  perform 1 from auth.sessions
+  where id = current_session_id and user_id = auth.uid()
+    and (not_after is null or not_after > now())
+  for key share;
+  if not found then
+    raise exception 'Active login session required.';
+  end if;
+
+  insert into public.push_tokens (user_id, expo_push_token, platform, session_id, last_seen_at)
+  values (auth.uid(), p_expo_push_token, p_platform, current_session_id, now())
+  on conflict (expo_push_token) do update set
+    user_id = excluded.user_id, platform = excluded.platform,
+    session_id = excluded.session_id, last_seen_at = excluded.last_seen_at;
+end;
+$$;
+
+revoke all on function public.register_my_push_token(text, text) from public, anon;
+grant execute on function public.register_my_push_token(text, text) to authenticated;
+
+create or replace function public.unregister_my_push_session()
+returns integer
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  current_session_id uuid := nullif(auth.jwt() ->> 'session_id', '')::uuid;
+  removed_count integer;
+begin
+  if auth.uid() is null or current_session_id is null then
+    raise exception 'Authentication required.';
+  end if;
+  delete from public.push_tokens
+  where user_id = auth.uid() and session_id = current_session_id;
+  get diagnostics removed_count = row_count;
+  return removed_count;
+end;
+$$;
+revoke all on function public.unregister_my_push_session() from public, anon;
+grant execute on function public.unregister_my_push_session() to authenticated;
+
+-- Only the push delivery service may enumerate another user's active devices.
+create or replace function public.get_active_push_tokens_for_user(p_user_id uuid)
+returns table (expo_push_token text, session_id uuid)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select tokens.expo_push_token, tokens.session_id
+  from public.push_tokens tokens
+  join auth.sessions sessions on sessions.id = tokens.session_id and sessions.user_id = tokens.user_id
+  where tokens.user_id = p_user_id and (sessions.not_after is null or sessions.not_after > now());
+$$;
+revoke all on function public.get_active_push_tokens_for_user(uuid) from public, anon, authenticated;
+grant execute on function public.get_active_push_tokens_for_user(uuid) to service_role;
+
+-- docs/supabase-booking-pagination.sql
+-- Bounded booking reads, exact counts, and a small dashboard payload.
+-- SECURITY INVOKER preserves existing row-level security on every table.
+
+create index if not exists bookings_created_page_idx on public.bookings(created_at desc, id desc);
+create index if not exists bookings_client_page_idx on public.bookings(client_id, created_at desc, id desc);
+create index if not exists bookings_status_page_idx on public.bookings(status, created_at desc, id desc);
+create index if not exists bookings_status_date_idx on public.bookings(status, booking_date, start_time);
+create index if not exists notifications_user_page_idx on public.notifications(user_id, created_at desc, id desc);
+create index if not exists notifications_unread_page_idx on public.notifications(user_id, created_at desc, id desc) where not is_read;
+
+create or replace function public.get_booking_page(
+  p_scope text default 'client', p_status text default 'all', p_date_filter text default 'all',
+  p_search text default '', p_booking_id uuid default null, p_dashboard boolean default false,
+  p_cursor_created_at timestamptz default null, p_cursor_id uuid default null, p_limit integer default 30
+) returns jsonb language plpgsql stable security invoker
+set search_path = pg_catalog
+-- Choose the matching paging/date index for each filter and dashboard request.
+-- This setting is local to the function, never changed globally.
+set plan_cache_mode = force_custom_plan as $$
+declare
+  actor uuid := auth.uid();
+  today date := (statement_timestamp() at time zone 'Asia/Manila')::date;
+  page_size integer := least(greatest(coalesce(p_limit, 30), 1), 30);
+  counts jsonb := null;
+  rows jsonb;
+  visible_rows jsonb;
+  last_row jsonb;
+  needle text := lower(trim(coalesce(p_search, '')));
+begin
+  if actor is null then raise exception 'Authentication required' using errcode = '42501'; end if;
+  if p_scope is null or p_scope not in ('client', 'admin') or (p_scope = 'admin' and not public.is_admin(actor))
+    or (p_dashboard and p_scope <> 'admin') then
+    raise exception 'Booking scope is not authorized' using errcode = '42501';
+  end if;
+  if p_status is null or p_status not in ('all', 'approved', 'pending', 'confirmed', 'completed', 'cancelled', 'rejected', 'expired')
+    or p_date_filter is null or p_date_filter not in ('all', 'today', 'tomorrow', 'thisWeek', 'upcoming') then
+    raise exception 'Invalid booking filter' using errcode = '22023';
+  end if;
+  if (p_cursor_created_at is null) <> (p_cursor_id is null) then
+    raise exception 'Incomplete booking cursor' using errcode = '22023';
+  end if;
+  if p_booking_id is null and p_cursor_id is null then
+    select jsonb_build_object('all', count(*), 'pending', count(*) filter(where status = 'pending'),
+      'confirmed', count(*) filter(where status = 'confirmed'), 'completed', count(*) filter(where status = 'completed'),
+      'cancelled', count(*) filter(where status = 'cancelled'), 'rejected', count(*) filter(where status = 'rejected'),
+      'expired', count(*) filter(where status = 'expired'), 'approved', count(*) filter(where status in ('confirmed','completed')),
+      'closed', count(*) filter(where status in ('cancelled','rejected','expired')),
+      'today', count(*) filter(where status = 'confirmed' and booking_date = today),
+      'upcoming', count(*) filter(where status = 'confirmed' and booking_date > today)) into counts
+    from public.bookings where p_scope = 'admin' or client_id = actor;
+  end if;
+  if p_dashboard then page_size := 3; end if;
+  select coalesce(jsonb_agg(row_data order by
+    case when p_dashboard then booking_date end asc, case when p_dashboard then start_time end asc,
+    case when not p_dashboard then created_at end desc, id desc), '[]'::jsonb) into rows from (
+    select jsonb_build_object('id', b.id, 'created_at', b.created_at, 'client_id', b.client_id,
+      'booking_date', b.booking_date, 'start_time', b.start_time, 'end_time', b.end_time, 'status', b.status,
+      'contact_name', b.contact_name, 'contact_email', b.contact_email, 'contact_phone', b.contact_phone,
+      'notes', b.notes, 'people_count', b.people_count, 'session_theme', b.session_theme,
+      'shoot_location', b.shoot_location, 'special_requests', b.special_requests, 'rejection_reason', b.rejection_reason,
+      'profiles', jsonb_build_object('avatar_url', pr.avatar_url, 'email', pr.email, 'phone', pr.phone, 'full_name', pr.full_name),
+      'services', jsonb_build_object('name', s.name),
+      'packages', jsonb_build_object('name', pk.name, 'price', pk.price, 'inclusions', pk.inclusions, 'image_url', pk.image_url)) as row_data,
+      b.booking_date, b.start_time, b.created_at, b.id
+    from public.bookings b
+      left join public.profiles pr on pr.id = b.client_id
+      left join public.services s on s.id = b.service_id
+      left join public.packages pk on pk.id = b.package_id
+    where (p_scope = 'admin' or b.client_id = actor)
+      and (p_booking_id is null or b.id = p_booking_id)
+      and (not p_dashboard or (b.status = 'confirmed' and b.booking_date >= today
+        and (coalesce((counts->>'today')::bigint, 0) = 0 or b.booking_date = today)))
+      and (p_status = 'all' or b.status = p_status or (p_scope = 'client' and p_status = 'cancelled' and b.status in ('cancelled','rejected','expired'))
+        or (p_status = 'approved' and b.status in ('confirmed','completed')))
+      and (p_date_filter = 'all' or (p_date_filter = 'today' and b.booking_date = today)
+        or (p_date_filter = 'tomorrow' and b.booking_date = today + 1)
+        or (p_date_filter = 'upcoming' and b.booking_date >= today)
+        or (p_date_filter = 'thisWeek' and b.booking_date between today - extract(dow from today)::integer and today - extract(dow from today)::integer + 6))
+      and (needle = '' or strpos(lower(coalesce(b.contact_name, pr.full_name, 'Client')), needle) > 0
+        or strpos(lower(coalesce(s.name, 'Service')), needle) > 0 or strpos(lower(coalesce(pk.name, 'Package')), needle) > 0
+        or strpos(lower(to_char(b.booking_date, 'Mon FMDD, YYYY')), needle) > 0 or strpos(b.booking_date::text, needle) > 0)
+      and (p_cursor_id is null or (b.created_at, b.id) < (p_cursor_created_at, p_cursor_id))
+    order by case when p_dashboard then b.booking_date end asc, case when p_dashboard then b.start_time end asc,
+      case when not p_dashboard then b.created_at end desc, b.id desc
+    limit case when p_booking_id is not null then 1 else page_size + 1 end
+  ) page;
+  select coalesce(jsonb_agg(value order by ordinality), '[]'::jsonb) into visible_rows
+    from jsonb_array_elements(rows) with ordinality where ordinality <= page_size;
+  last_row := visible_rows->(jsonb_array_length(visible_rows) - 1);
+  return jsonb_build_object('items', visible_rows, 'counts', counts,
+    'hasMore', not p_dashboard and jsonb_array_length(rows) > page_size,
+    'nextCursor', case when not p_dashboard and jsonb_array_length(rows) > page_size
+      then jsonb_build_object('createdAt', last_row->>'created_at', 'id', last_row->>'id') else null end);
+end;
+$$;
+revoke all on function public.get_booking_page(text,text,text,text,uuid,boolean,timestamptz,uuid,integer) from public, anon;
+grant execute on function public.get_booking_page(text,text,text,text,uuid,boolean,timestamptz,uuid,integer) to authenticated;
+
+-- docs/supabase-messaging.sql
+-- Additive messaging migration. Apply to staging first; no booking policies change.
+-- Requires profiles/bookings and docs/supabase-push-notifications.sql.
+-- Every flag is OFF and the pilot allowlist is empty on first installation.
+
+create table if not exists public.messaging_config (
+  id boolean primary key default true check (id),
+  enabled boolean not null default false,
+  realtime_enabled boolean not null default false,
+  push_enabled boolean not null default false,
+  allow_all boolean not null default false
+);
+insert into public.messaging_config(id) values(true) on conflict do nothing;
+create table if not exists public.messaging_allowlist (
+  user_id uuid primary key references public.profiles(id) on delete cascade
+);
+-- Enrollment is a service operation, independent of the existing admin role.
+-- A newly promoted admin receives no chat access until explicitly enrolled.
+create table if not exists public.messaging_admins (
+  user_id uuid primary key references public.profiles(id) on delete cascade,
+  enrolled_at timestamptz not null default now()
+);
+create table if not exists public.messaging_conversations (
+  id uuid primary key default gen_random_uuid(),
+  client_id uuid not null unique references public.profiles(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  latest_sequence bigint not null default 0 check (latest_sequence between 0 and 9007199254740991),
+  last_message_preview text,
+  last_message_at timestamptz
+);
+create table if not exists public.messaging_participants (
+  conversation_id uuid not null references public.messaging_conversations(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  read_sequence bigint not null default 0 check (read_sequence between 0 and 9007199254740991),
+  unread_count bigint not null default 0 check (unread_count between 0 and 9007199254740991),
+  sort_at timestamptz not null default now(),
+  primary key(conversation_id,user_id)
+);
+create index if not exists messaging_participants_inbox_idx
+  on public.messaging_participants(user_id,sort_at desc,conversation_id desc);
+create table if not exists public.messaging_messages (
+  id uuid primary key default gen_random_uuid(),
+  conversation_id uuid not null references public.messaging_conversations(id) on delete cascade,
+  -- Historical sender identity survives studio-account removal. The RPC derives
+  -- it from the current authenticated profile; direct client inserts are denied.
+  sender_id uuid not null,
+  client_send_id uuid not null,
+  sequence bigint not null check (sequence between 1 and 9007199254740991),
+  body text not null check (char_length(body) between 1 and 2000 and char_length(btrim(body)) > 0),
+  created_at timestamptz not null default clock_timestamp(),
+  -- Preserve the accepted send payload if a booking is later deleted. New
+  -- references are validated by the send RPC, and a historical link may expire.
+  booking_id uuid,
+  unique(sender_id,client_send_id),
+  unique(conversation_id,sequence)
+);
+create table if not exists public.messaging_rate_limits (
+  user_id uuid primary key references public.profiles(id) on delete cascade,
+  window_started_at timestamptz not null default clock_timestamp(),
+  send_count integer not null default 0
+);
+create table if not exists public.messaging_push_jobs (
+  id uuid primary key default gen_random_uuid(),
+  message_id uuid not null references public.messaging_messages(id) on delete cascade,
+  recipient_id uuid not null references public.profiles(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  phase text not null default 'send' check (phase in ('send','receipt')),
+  status text not null default 'queued' check (status in ('queued','processing','complete','skipped','failed')),
+  attempts integer not null default 0,
+  next_attempt_at timestamptz not null default now(),
+  claim_id uuid,
+  lease_until timestamptz,
+  deliveries jsonb not null default '[]'::jsonb check (jsonb_typeof(deliveries)='array'),
+  error_code text,
+  unique(message_id,recipient_id)
+);
+create index if not exists messaging_push_jobs_due_idx
+  on public.messaging_push_jobs(next_attempt_at,id) where status in ('queued','processing');
+
+-- Private helpers: caller-supplied identities are never granted to app roles.
+create or replace function public.messaging_account_enabled(p_user_id uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists(select 1 from public.messaging_config c join public.profiles p on p.id=p_user_id
+    where c.id and c.enabled and (p.role='client' or
+      (p.role='admin' and exists(select 1 from public.messaging_admins a where a.user_id=p_user_id)))
+      and (c.allow_all or exists(select 1 from public.messaging_allowlist a where a.user_id=p_user_id)));
+$$;
+create or replace function public.messaging_recipient_access(p_conversation_id uuid,p_user_id uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select public.messaging_account_enabled(p_user_id) and exists(
+    select 1 from public.messaging_participants m
+    join public.messaging_conversations c on c.id=m.conversation_id
+    join public.profiles p on p.id=m.user_id
+    where m.conversation_id=p_conversation_id and m.user_id=p_user_id
+      and ((p.role='client' and c.client_id=p_user_id) or
+        (p.role='admin' and exists(select 1 from public.messaging_admins a where a.user_id=p_user_id))));
+$$;
+create or replace function public.messaging_can_access(p_conversation_id uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select auth.uid() is not null and public.messaging_recipient_access(p_conversation_id,auth.uid());
+$$;
+create or replace function public.get_my_messaging_capability()
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object('enabled',public.messaging_account_enabled(auth.uid()),
+    'realtime_enabled',public.messaging_account_enabled(auth.uid()) and c.realtime_enabled,
+    'push_enabled',public.messaging_account_enabled(auth.uid()) and c.push_enabled,
+    'role',coalesce((select role from public.profiles where id=auth.uid()),'client'),
+    'user_id',auth.uid(),'schema_version',1)
+  from public.messaging_config c where c.id;
+$$;
+
+create or replace function public.enroll_messaging_admin(p_user_id uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+declare c record;
+begin
+  perform 1 from public.messaging_config where id for update;
+  perform 1 from public.profiles where id=p_user_id and role='admin' for share;
+  if not found then raise exception using errcode='22023',message='A current admin is required.'; end if;
+  insert into public.messaging_admins(user_id) values(p_user_id) on conflict do nothing;
+  if not found then return; end if; -- Idempotent enrollment never resets reads.
+  -- Lock each conversation in a stable order, matching send/read locking.
+  for c in select id,latest_sequence,coalesce(last_message_at,created_at) as sort_at
+    from public.messaging_conversations order by id for update loop
+    insert into public.messaging_participants(conversation_id,user_id,read_sequence,sort_at)
+      values(c.id,p_user_id,c.latest_sequence,c.sort_at) on conflict(conversation_id,user_id)
+      do update set read_sequence=excluded.read_sequence,unread_count=0,sort_at=excluded.sort_at;
+  end loop;
+end;
+$$;
+
+create or replace function public.messaging_remove_revoked_admin()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  -- Do not acquire the config row here: the profile UPDATE already holds a
+  -- profile lock, while sends/enrollment lock config before the profile.
+  delete from public.messaging_admins where user_id=new.id;
+  delete from public.messaging_participants where user_id=new.id;
+  return new;
+end;
+$$;
+drop trigger if exists messaging_admin_role_revoked on public.profiles;
+create trigger messaging_admin_role_revoked after update of role on public.profiles
+  for each row when(old.role='admin' and new.role<>'admin')
+  execute function public.messaging_remove_revoked_admin();
+create or replace function public.remove_messaging_admin(p_user_id uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+begin
+  perform 1 from public.messaging_config where id for update;
+  delete from public.messaging_admins where user_id=p_user_id;
+  delete from public.messaging_participants where user_id=p_user_id;
+end;
+$$;
+
+create or replace function public.get_my_messaging_unread_count()
+returns bigint language plpgsql stable security definer set search_path = '' as $$
+declare total bigint;
+begin
+  if not public.messaging_account_enabled(auth.uid()) then
+    raise exception using errcode='42501',message='Messaging is unavailable.';
+  end if;
+  select coalesce(sum(unread_count),0) into total from public.messaging_participants
+    where user_id=auth.uid() and public.messaging_can_access(conversation_id);
+  return least(total,9007199254740991);
+end;
+$$;
+-- Serializes admin enrollment with new-conversation membership creation.
+-- Both operations hold this singleton row lock only for their transaction.
+create or replace function public.get_or_create_my_conversation(p_booking_id uuid default null)
+returns uuid language plpgsql security definer set search_path = '' as $$
+declare actor uuid := auth.uid(); conversation uuid; c public.messaging_conversations;
+begin
+  perform 1 from public.messaging_config where id for update;
+  perform 1 from public.profiles where id=actor and role='client' for share;
+  if not found or not public.messaging_account_enabled(actor) then
+    raise exception using errcode='42501',message='Messaging is unavailable.';
+  end if;
+  if p_booking_id is not null and not exists(select 1 from public.bookings where id=p_booking_id and client_id=actor) then
+    raise exception using errcode='42501',message='Booking is unavailable.';
+  end if;
+  insert into public.messaging_conversations(client_id) values(actor) on conflict(client_id) do nothing;
+  select * into c from public.messaging_conversations where client_id=actor for update;
+  conversation := c.id;
+  insert into public.messaging_participants(conversation_id,user_id,sort_at)
+    values(conversation,actor,coalesce(c.last_message_at,c.created_at)) on conflict do nothing;
+  insert into public.messaging_participants(conversation_id,user_id,read_sequence,sort_at)
+    select conversation,a.user_id,c.latest_sequence,coalesce(c.last_message_at,c.created_at)
+    from public.messaging_admins a join public.profiles p on p.id=a.user_id and p.role='admin'
+    on conflict do nothing;
+  return conversation;
+end;
+$$;
+
+create or replace function public.get_my_messaging_inbox(p_limit integer default 30,p_cursor text default null)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare lim integer := least(30,greatest(1,coalesce(p_limit,30))); boundary jsonb;
+  boundary_at timestamptz; boundary_id uuid; result jsonb; more boolean; next_value text;
+begin
+  if not public.messaging_account_enabled(auth.uid()) then
+    raise exception using errcode='42501',message='Messaging is unavailable.';
+  end if;
+  if p_cursor is not null then
+    begin
+      boundary := p_cursor::jsonb; boundary_at := (boundary->>'at')::timestamptz; boundary_id := (boundary->>'id')::uuid;
+      if boundary_at is null or boundary_id is null then raise exception 'Missing cursor fields'; end if;
+    exception when others then raise exception using errcode='22023',message='Invalid inbox cursor.'; end;
+  end if;
+  with candidates as not materialized (
+    select m.conversation_id as id,c.client_id,
+      case when p.role='admin' then coalesce(nullif(client.full_name,''),nullif(client.username,''),'Client') else 'PhotoSync Studio' end as title,
+      c.last_message_preview,c.last_message_at,c.latest_sequence,m.unread_count,m.sort_at
+    from public.messaging_participants m join public.messaging_conversations c on c.id=m.conversation_id
+    join public.profiles p on p.id=m.user_id join public.profiles client on client.id=c.client_id
+    where m.user_id=auth.uid() and public.messaging_can_access(c.id)
+  ), page as materialized (
+    (select * from candidates where boundary_at is null
+      order by sort_at desc,id desc limit lim+1)
+    union all
+    (select * from candidates where boundary_at is not null
+      and (sort_at,id)<(boundary_at,boundary_id)
+      order by sort_at desc,id desc limit lim+1)
+  ), selected as (select * from page order by sort_at desc,id desc limit lim)
+  select coalesce(jsonb_agg(to_jsonb(selected)-'sort_at' order by sort_at desc,id desc),'[]'::jsonb),
+    (select count(*)>lim from page),
+    (select jsonb_build_object('at',sort_at,'id',id)::text from selected order by sort_at,id limit 1)
+  into result,more,next_value from selected;
+  return jsonb_build_object('items',result,'has_more',more,'next_cursor',case when more then next_value else null end);
+end;
+$$;
+
+create or replace function public.get_messaging_messages(p_conversation_id uuid,p_limit integer default 30,
+  p_before_sequence bigint default null,p_after_sequence bigint default null)
+returns jsonb language plpgsql security definer set search_path = '' set plan_cache_mode = force_custom_plan as $$
+declare lim integer := least(30,greatest(1,coalesce(p_limit,30))); result jsonb; more boolean; next_value text;
+begin
+  if not public.messaging_can_access(p_conversation_id) then
+    raise exception using errcode='42501',message='Conversation is unavailable.';
+  end if;
+  if (p_before_sequence is not null and p_after_sequence is not null) or
+    coalesce(p_before_sequence,0)<0 or coalesce(p_after_sequence,0)<0 or
+    coalesce(p_before_sequence,0)>9007199254740991 or coalesce(p_after_sequence,0)>9007199254740991 then
+    raise exception using errcode='22023',message='Invalid history boundary.';
+  end if;
+  with page as materialized (
+    select * from public.messaging_messages where conversation_id=p_conversation_id
+      and (p_before_sequence is null or sequence<p_before_sequence)
+      and (p_after_sequence is null or sequence>p_after_sequence)
+    order by case when p_after_sequence is not null then sequence end asc,
+      case when p_after_sequence is null then sequence end desc limit lim+1
+  ), selected as (
+    select * from page order by case when p_after_sequence is not null then sequence end asc,
+      case when p_after_sequence is null then sequence end desc limit lim
+  )
+  select coalesce(jsonb_agg(to_jsonb(selected) order by sequence),'[]'::jsonb),
+    (select count(*)>lim from page),
+    (case when p_after_sequence is not null then max(sequence) else min(sequence) end)::text
+  into result,more,next_value from selected;
+  return jsonb_build_object('items',result,'has_more',more,'next_cursor',case when more then next_value else null end);
+end;
+$$;
+
+-- Hints contain identifiers only. Realtime access is cached until JWT refresh;
+-- every authoritative read still verifies current permissions in PostgreSQL.
+create or replace function public.messaging_emit_changed(p_conversation_id uuid,p_message_id uuid default null)
+returns void language plpgsql security definer set search_path = '' as $$
+declare recipient record; hint jsonb := jsonb_build_object('conversation_id',p_conversation_id,'message_id',p_message_id);
+begin
+  if not exists(select 1 from public.messaging_config where id and enabled and realtime_enabled) then return; end if;
+  begin
+    perform realtime.send(hint,'changed','messaging:conversation:' || p_conversation_id::text,true);
+    for recipient in select user_id from public.messaging_participants where conversation_id=p_conversation_id
+      and public.messaging_recipient_access(p_conversation_id,user_id) loop
+      perform realtime.send(hint,'changed','messaging:user:' || recipient.user_id::text,true);
+    end loop;
+  exception when others then
+    -- Broadcast is an optimization. Its outage must not undo accepted text.
+    raise warning 'Messaging change hint unavailable';
+  end;
+end;
+$$;
+
+create or replace function public.send_messaging_message(p_conversation_id uuid,p_client_send_id uuid,
+  p_body text,p_booking_id uuid default null)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare actor uuid := auth.uid(); existing public.messaging_messages; saved public.messaging_messages;
+  conversation public.messaging_conversations; throttle public.messaging_rate_limits;
+begin
+  perform 1 from public.messaging_config where id for share;
+  perform 1 from public.profiles where id=actor for share;
+  if not public.messaging_can_access(p_conversation_id) then
+    raise exception using errcode='42501',message='Conversation is unavailable.';
+  end if;
+  if p_client_send_id is null or p_body is null or char_length(p_body)>2000 or char_length(btrim(p_body))=0 then
+    raise exception using errcode='22023',message='Message must contain 1 to 2000 characters.';
+  end if;
+  -- The sender lock covers cross-conversation send-ID races and rate limits.
+  insert into public.messaging_rate_limits(user_id) values(actor) on conflict do nothing;
+  select * into throttle from public.messaging_rate_limits where user_id=actor for update;
+  select * into existing from public.messaging_messages where sender_id=actor and client_send_id=p_client_send_id;
+  if found then
+    if existing.conversation_id<>p_conversation_id or existing.body<>p_body or existing.booking_id is distinct from p_booking_id then
+      raise exception using errcode='22023',message='Send identifier was already used with a different payload.';
+    end if;
+    return to_jsonb(existing);
+  end if;
+  select * into conversation from public.messaging_conversations where id=p_conversation_id for update;
+  if p_booking_id is not null and not exists(select 1 from public.bookings where id=p_booking_id and client_id=conversation.client_id) then
+    raise exception using errcode='42501',message='Booking is unavailable.';
+  end if;
+  if throttle.window_started_at<=clock_timestamp()-interval '1 minute' then
+    update public.messaging_rate_limits set window_started_at=clock_timestamp(),send_count=1 where user_id=actor;
+  elsif throttle.send_count>=30 then
+    raise exception using errcode='P0001',message='Message rate limit reached. Please try again shortly.';
+  else
+    update public.messaging_rate_limits set send_count=send_count+1 where user_id=actor;
+  end if;
+  if conversation.latest_sequence>=9007199254740991 then
+    raise exception using errcode='22003',message='Conversation sequence limit reached.';
+  end if;
+  insert into public.messaging_messages(conversation_id,sender_id,client_send_id,sequence,body,booking_id)
+    values(p_conversation_id,actor,p_client_send_id,conversation.latest_sequence+1,p_body,p_booking_id) returning * into saved;
+  update public.messaging_conversations set latest_sequence=saved.sequence,
+    last_message_preview=left(saved.body,140),last_message_at=saved.created_at where id=p_conversation_id;
+  update public.messaging_participants set sort_at=saved.created_at,
+    unread_count=unread_count+case when user_id<>actor then 1 else 0 end where conversation_id=p_conversation_id;
+  -- Queue atomically even while push is disabled. A disabled worker claims no work.
+  insert into public.messaging_push_jobs(message_id,recipient_id)
+    select saved.id,m.user_id from public.messaging_participants m
+    where m.conversation_id=p_conversation_id and m.user_id<>actor
+      and public.messaging_recipient_access(p_conversation_id,m.user_id) on conflict do nothing;
+  perform public.messaging_emit_changed(p_conversation_id,saved.id);
+  return to_jsonb(saved);
+end;
+$$;
+
+create or replace function public.mark_messaging_read(p_conversation_id uuid,p_sequence bigint)
+returns boolean language plpgsql security definer set search_path = '' as $$
+declare latest bigint; prior bigint; target bigint;
+begin
+  if not public.messaging_can_access(p_conversation_id) then
+    raise exception using errcode='42501',message='Conversation is unavailable.';
+  end if;
+  select latest_sequence into latest from public.messaging_conversations where id=p_conversation_id for update;
+  if p_sequence is null or p_sequence<0 or p_sequence>latest then
+    raise exception using errcode='22023',message='Invalid read position.';
+  end if;
+  select read_sequence into prior from public.messaging_participants
+    where conversation_id=p_conversation_id and user_id=auth.uid() for update;
+  target := greatest(prior,p_sequence);
+  update public.messaging_participants set read_sequence=target,
+    unread_count=(select count(*) from public.messaging_messages where conversation_id=p_conversation_id
+      and sequence>target and sender_id<>auth.uid())
+    where conversation_id=p_conversation_id and user_id=auth.uid();
+  -- A read hint belongs only to this user's summary channel.
+  if exists(select 1 from public.messaging_config where id and realtime_enabled) then
+    begin perform realtime.send(jsonb_build_object('conversation_id',p_conversation_id),'changed','messaging:user:' || auth.uid()::text,true);
+    exception when others then raise warning 'Messaging read hint unavailable'; end;
+  end if;
+  return true;
+end;
+$$;
+
+-- No app role receives direct write grants; server messages cannot be edited.
+-- Deletion remains a service operation for account deletion/retention only.
+create or replace function public.messaging_reject_message_update()
+returns trigger language plpgsql set search_path = '' as $$
+begin
+  raise exception using errcode='42501',message='Accepted messages are immutable.';
+end;
+$$;
+drop trigger if exists messaging_message_immutable on public.messaging_messages;
+create trigger messaging_message_immutable before update on public.messaging_messages
+  for each row execute function public.messaging_reject_message_update();
+
+-- Trusted queue API. Lease IDs fence late workers; SKIP LOCKED supports multiple
+-- invocations without claiming the same job. Per-device checkpoints avoid
+-- resending accepted tickets after partial provider failures.
+create or replace function public.claim_messaging_push_jobs(p_limit integer default 5)
+returns setof public.messaging_push_jobs language plpgsql security definer set search_path = '' as $$
+begin
+  if not exists(select 1 from public.messaging_config where id and enabled and push_enabled) then return; end if;
+  -- Claims count attempts before network work, so a repeatedly crashing worker
+  -- cannot retry forever. Preserve accepted tickets for their receipt phase.
+  update public.messaging_push_jobs j set
+    phase=case when j.phase='send' and exists(select 1 from jsonb_array_elements(j.deliveries) d where d->>'state'='accepted') then 'receipt' else j.phase end,
+    status=case when j.phase='send' and exists(select 1 from jsonb_array_elements(j.deliveries) d where d->>'state'='accepted') then 'queued' else 'failed' end,
+    attempts=0,next_attempt_at=clock_timestamp()+interval '15 minutes',claim_id=null,lease_until=null,error_code='WorkerAttemptLimit'
+    where j.status='processing' and j.lease_until<clock_timestamp() and j.attempts>=8;
+  return query with due as (
+    select id from public.messaging_push_jobs where next_attempt_at<=clock_timestamp()
+      and (status='queued' or (status='processing' and lease_until<clock_timestamp()))
+    order by next_attempt_at,id for update skip locked limit least(5,greatest(1,coalesce(p_limit,5)))
+  ) update public.messaging_push_jobs j set status='processing',attempts=j.attempts+1,claim_id=gen_random_uuid(),
+    lease_until=clock_timestamp()+interval '2 minutes' from due where j.id=due.id returning j.*;
+end;
+$$;
+create or replace function public.get_messaging_push_context(p_job_id uuid,p_claim_id uuid)
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object('message_id',m.id,'conversation_id',m.conversation_id,
+    'user_id',j.recipient_id,'role',p.role,
+    'allowed',public.messaging_recipient_access(m.conversation_id,j.recipient_id) and m.sender_id<>j.recipient_id,
+    'enabled',exists(select 1 from public.messaging_config where id and enabled and push_enabled))
+  from public.messaging_push_jobs j join public.messaging_messages m on m.id=j.message_id
+    join public.profiles p on p.id=j.recipient_id
+  where j.id=p_job_id and j.claim_id=p_claim_id and j.status='processing' and j.lease_until>clock_timestamp();
+$$;
+create or replace function public.checkpoint_messaging_push_job(p_job_id uuid,p_claim_id uuid,p_deliveries jsonb)
+returns boolean language plpgsql security definer set search_path = '' as $$
+declare recipient uuid;
+begin
+  if jsonb_typeof(p_deliveries)<>'array' or jsonb_array_length(p_deliveries)>1000 then
+    raise exception using errcode='22023',message='Invalid delivery checkpoint.';
+  end if;
+  update public.messaging_push_jobs set deliveries=p_deliveries,lease_until=clock_timestamp()+interval '2 minutes'
+    where id=p_job_id and claim_id=p_claim_id and status='processing' and lease_until>clock_timestamp()
+    returning recipient_id into recipient;
+  if not found then return false; end if;
+  delete from public.push_tokens t using jsonb_array_elements(p_deliveries) d
+    where t.user_id=recipient and t.expo_push_token=d->>'token' and t.session_id::text=d->>'session_id'
+      and d->>'error_code'='DeviceNotRegistered';
+  return true;
+end;
+$$;
+create or replace function public.finish_messaging_push_job(p_job_id uuid,p_claim_id uuid,p_outcome text,p_error_code text default null)
+returns boolean language plpgsql security definer set search_path = '' as $$
+declare job public.messaging_push_jobs; has_accepted boolean; next_phase text; next_status text;
+  next_attempts integer; delay_seconds double precision;
+begin
+  select * into job from public.messaging_push_jobs where id=p_job_id and claim_id=p_claim_id
+    and status='processing' and lease_until>clock_timestamp() for update;
+  if not found then return false; end if;
+  if p_outcome not in ('sent','retry','continue','complete','skip','pause') then
+    raise exception using errcode='22023',message='Invalid delivery outcome.';
+  end if;
+  has_accepted := exists(select 1 from jsonb_array_elements(job.deliveries) d where d->>'state'='accepted');
+  next_phase := job.phase; next_attempts := job.attempts; next_status := 'queued';
+  delay_seconds := least(3600,30*power(2,least(next_attempts,7)))+random()*15;
+  if p_outcome='continue' then next_attempts:=greatest(0,job.attempts-1); delay_seconds:=1;
+  elsif p_outcome='pause' then next_attempts:=greatest(0,job.attempts-1); delay_seconds:=60;
+  elsif p_outcome='skip' then next_status:='skipped';
+  elsif p_outcome='complete' then next_status:='complete';
+  elsif p_outcome='sent' or (p_outcome='retry' and next_attempts>=8 and job.phase='send' and has_accepted) then
+    if has_accepted then next_phase:='receipt'; next_attempts:=0; delay_seconds:=900;
+    else next_status:='complete'; end if;
+  elsif next_attempts>=8 then next_status:='failed'; end if;
+  if p_outcome='retry' and job.attempts>=8 then
+    update public.messaging_push_jobs set deliveries=(
+      select coalesce(jsonb_agg(case when d->>'state'='retry' or (job.phase='receipt' and d->>'state'='accepted')
+        then d || jsonb_build_object('state','failed','error_code',coalesce(d->>'error_code','AttemptLimit')) else d end),'[]'::jsonb)
+      from jsonb_array_elements(job.deliveries) d) where id=p_job_id;
+  end if;
+  update public.messaging_push_jobs set phase=next_phase,status=next_status,attempts=next_attempts,
+    next_attempt_at=clock_timestamp()+make_interval(secs=>delay_seconds),claim_id=null,lease_until=null,
+    error_code=left(p_error_code,80) where id=p_job_id;
+  return true;
+end;
+$$;
+
+create or replace function public.messaging_can_receive_topic(p_topic text)
+returns boolean language plpgsql stable security definer set search_path = '' as $$
+declare conversation uuid;
+begin
+  if auth.uid() is null or not public.messaging_account_enabled(auth.uid()) or not exists(
+    select 1 from public.messaging_config where id and realtime_enabled) then return false; end if;
+  if p_topic='messaging:user:' || auth.uid()::text then return true; end if;
+  if p_topic !~ '^messaging:conversation:[0-9a-fA-F-]{36}$' then return false; end if;
+  begin conversation:=substring(p_topic from 24)::uuid; exception when invalid_text_representation then return false; end;
+  return public.messaging_can_access(conversation);
+end;
+$$;
+
+-- Enforce RLS even on otherwise non-queryable config/queue tables.
+alter table public.messaging_config enable row level security;
+alter table public.messaging_allowlist enable row level security;
+alter table public.messaging_admins enable row level security;
+alter table public.messaging_conversations enable row level security;
+alter table public.messaging_participants enable row level security;
+alter table public.messaging_messages enable row level security;
+alter table public.messaging_rate_limits enable row level security;
+alter table public.messaging_push_jobs enable row level security;
+revoke all on public.messaging_config,public.messaging_allowlist,public.messaging_admins,
+  public.messaging_conversations,public.messaging_participants,public.messaging_messages,
+  public.messaging_rate_limits,public.messaging_push_jobs from public,anon,authenticated;
+grant select on public.messaging_conversations,public.messaging_participants,public.messaging_messages to authenticated;
+grant all on public.messaging_config,public.messaging_allowlist,public.messaging_admins,
+  public.messaging_conversations,public.messaging_participants,public.messaging_messages,
+  public.messaging_rate_limits,public.messaging_push_jobs to service_role;
+drop policy if exists messaging_conversation_read on public.messaging_conversations;
+create policy messaging_conversation_read on public.messaging_conversations for select to authenticated
+  using (public.messaging_can_access(id));
+drop policy if exists messaging_participant_read on public.messaging_participants;
+create policy messaging_participant_read on public.messaging_participants for select to authenticated
+  using (user_id=(select auth.uid()) and public.messaging_can_access(conversation_id));
+drop policy if exists messaging_message_read on public.messaging_messages;
+create policy messaging_message_read on public.messaging_messages for select to authenticated
+  using (public.messaging_can_access(conversation_id));
+-- Do NOT ALTER realtime.messages: Supabase owns its already-enabled RLS.
+drop policy if exists photosync_messaging_broadcast_read on realtime.messages;
+create policy photosync_messaging_broadcast_read on realtime.messages for select to authenticated
+  using (extension='broadcast' and public.messaging_can_receive_topic((select realtime.topic())));
+-- No INSERT policy is added: clients cannot publish trusted change hints.
+
+-- Explicit grants avoid PostgreSQL's default PUBLIC EXECUTE on definers.
+revoke all on function public.messaging_account_enabled(uuid),public.messaging_recipient_access(uuid,uuid),
+  public.messaging_emit_changed(uuid,uuid),public.enroll_messaging_admin(uuid),public.remove_messaging_admin(uuid),
+  public.claim_messaging_push_jobs(integer),public.get_messaging_push_context(uuid,uuid),
+  public.checkpoint_messaging_push_job(uuid,uuid,jsonb),public.finish_messaging_push_job(uuid,uuid,text,text),
+  public.messaging_reject_message_update(),public.messaging_remove_revoked_admin() from public,anon,authenticated;
+revoke all on function public.get_my_messaging_capability(),public.messaging_can_access(uuid),
+  public.get_my_messaging_unread_count(),
+  public.get_or_create_my_conversation(uuid),public.get_my_messaging_inbox(integer,text),
+  public.get_messaging_messages(uuid,integer,bigint,bigint),public.send_messaging_message(uuid,uuid,text,uuid),
+  public.mark_messaging_read(uuid,bigint),public.messaging_can_receive_topic(text) from public,anon;
+grant execute on function public.get_my_messaging_capability(),public.messaging_can_access(uuid),
+  public.get_my_messaging_unread_count(),
+  public.get_or_create_my_conversation(uuid),public.get_my_messaging_inbox(integer,text),
+  public.get_messaging_messages(uuid,integer,bigint,bigint),public.send_messaging_message(uuid,uuid,text,uuid),
+  public.mark_messaging_read(uuid,bigint),public.messaging_can_receive_topic(text) to authenticated;
+grant execute on function public.enroll_messaging_admin(uuid),public.remove_messaging_admin(uuid),
+  public.claim_messaging_push_jobs(integer),public.get_messaging_push_context(uuid,uuid),
+  public.checkpoint_messaging_push_job(uuid,uuid,jsonb),public.finish_messaging_push_job(uuid,uuid,text,text) to service_role;
+
+-- Staging/pilot setup (execute separately as a trusted operator):
+-- insert into messaging_allowlist(user_id) values('<client>'),('<admin>');
+-- select enroll_messaging_admin('<admin>');
+-- update messaging_config set enabled=true where id; -- realtime/push stay off
+-- Later, enable realtime only after checking that unrelated realtime.messages
+-- policies cannot authorize messaging:* topics and public channel access is off.
+-- A profile-role trigger removes enrollment on admin revocation. For removing
+-- chat access while keeping the admin role, call remove_messaging_admin(user_id).
+
+-- scripts/staging-bootstrap.access.sql
+-- Explicit app access for new Supabase projects with deny-by-default grants.
+-- Run only after the full staging manifest. RLS remains the authorization layer.
+-- Do not grant ALL TABLES: messaging config/queues must stay inaccessible to clients.
+
+grant usage on schema public to anon, authenticated, service_role;
+grant select on public.services, public.packages to anon;
+grant select, insert, update on public.profiles, public.services, public.packages,
+  public.bookings, public.notifications, public.studio_settings to authenticated;
+grant select, insert, update, delete on public.time_slots to authenticated;
+grant select, insert on public.audit_logs, public.booking_status_history to authenticated;
+-- Push registration is RPC-only. Its SECURITY DEFINER functions own the table writes.
+grant select on public.notifications to service_role;
+-- Staging Auth verification sets and revokes disposable users' application roles.
+grant select, update on public.profiles to service_role;
+grant execute on function public.is_admin(uuid) to authenticated;
+revoke all on function public.get_email_for_username(text) from public, anon, authenticated;
+grant execute on function public.create_admin_booking_notification(uuid, text, text),
+  public.mark_my_notification_read(uuid) to authenticated;
+-- Function defaults can grant each Supabase role directly. Revoking PUBLIC
+-- alone does not remove those explicit anonymous privileges.
+revoke execute on function public.is_admin(uuid),
+  public.create_admin_booking_notification(uuid, text, text),
+  public.get_active_booking_slots(date, uuid), public.mark_my_notification_read(uuid)
+  from public, anon;
+revoke execute on function public.handle_new_user() from public, anon, authenticated;
+-- Current feature migrations already grant all other app RPCs individually.
+
+-- scripts/staging-bootstrap.extensions.sql
+-- Keep extension APIs outside the application's exposed public schema.
+-- Existing exclusion constraints retain their operator/index dependencies by OID.
+create schema if not exists extensions;
+alter extension btree_gist set schema extensions;
+
+-- docs/supabase-staging-indexes.sql
+-- Additive FK indexes identified on the fresh PhotoSync staging bootstrap.
+-- Apply after the base, booking pagination, and messaging SQL. No policies,
+-- privileges, feature flags, worker configuration, or stored rows are changed.
+-- These ordinary indexes are intended for the newly created staging database;
+-- plan index creation separately before applying to a large production table.
+
+create index if not exists audit_logs_actor_id_idx
+  on public.audit_logs(actor_id);
+
+-- The leading booking_id also supports FK checks; trailing keys support
+-- retrieving a booking's most recent history without a separate sort/index.
+create index if not exists booking_status_history_booking_page_idx
+  on public.booking_status_history(booking_id,created_at desc,id desc);
+create index if not exists booking_status_history_changed_by_idx
+  on public.booking_status_history(changed_by);
+
+create index if not exists bookings_package_id_idx
+  on public.bookings(package_id);
+create index if not exists bookings_service_id_idx
+  on public.bookings(service_id);
+
+-- The existing (message_id,recipient_id) unique key cannot efficiently serve
+-- recipient-only FK checks. Keep the existing due-job partial index as well.
+create index if not exists messaging_push_jobs_recipient_id_idx
+  on public.messaging_push_jobs(recipient_id);
+
+-- The reminder key covers only reminder rows, not every linked notification.
+create index if not exists notifications_booking_id_idx
+  on public.notifications(booking_id);
+
+-- docs/supabase-security-hardening.sql
+-- Apply after the schema and feature SQL. Safe to repeat; no historical data is rewritten.
+
+-- Email/Google are now the supported sign-in methods. Username is display data.
+revoke all on function public.get_email_for_username(text) from public,anon,authenticated;
+
+-- Availability is an authenticated feature; Auth triggers are never RPC endpoints.
+revoke execute on function public.is_admin(uuid),
+  public.create_admin_booking_notification(uuid,text,text),
+  public.get_active_booking_slots(date,uuid), public.mark_my_notification_read(uuid)
+  from public, anon;
+revoke execute on function public.handle_new_user() from public, anon, authenticated;
+grant execute on function public.is_admin(uuid),
+  public.create_admin_booking_notification(uuid,text,text),
+  public.get_active_booking_slots(date,uuid), public.mark_my_notification_read(uuid)
+  to authenticated;
+
+create or replace function public.guard_client_booking_write()
+returns trigger language plpgsql security definer set search_path = pg_catalog
+as $$
+declare
+  actor uuid := auth.uid();
+  duration integer; notice integer; buffer integer;
+  hours text; parsed_hours text[];
+  opens time := time '08:00'; closes time := time '17:00';
+  studio_today date := (statement_timestamp() at time zone 'Asia/Manila')::date;
+begin
+  -- Check the caller's database role, not user-editable profile/JWT metadata.
+  -- Trusted maintenance jobs retain their existing ability to manage old rows.
+  if current_setting('role',true) not in ('anon','authenticated') then return new; end if;
+  if actor is null then raise exception 'Authentication required' using errcode='42501'; end if;
+  if public.is_admin(actor) then return new; end if;
+  if new.client_id is distinct from actor then
+    raise exception 'You may only write your own bookings' using errcode='42501';
+  end if;
+  if tg_op = 'INSERT' then
+    if new.status <> 'pending' or new.rejection_reason is not null then
+      raise exception 'New bookings require admin approval' using errcode='42501';
+    end if;
+    new.created_at := statement_timestamp();
+  else
+    -- Clients may reschedule, cancel, or expire; none of those actions changes
+    -- the identity, package, contact information, or admin decision fields.
+    if old.client_id is distinct from actor or
+      (to_jsonb(new) - array['booking_date','start_time','end_time','status']) is distinct from
+      (to_jsonb(old) - array['booking_date','start_time','end_time','status']) then
+      raise exception 'Protected booking fields cannot be changed' using errcode='42501';
+    end if;
+    if new.status in ('cancelled','expired') then
+      if old.status <> 'pending' or
+        (new.booking_date,new.start_time,new.end_time) is distinct from (old.booking_date,old.start_time,old.end_time) or
+        (new.status='expired' and old.booking_date+old.start_time >= (clock_timestamp() at time zone 'Asia/Manila')) then
+        raise exception 'Invalid booking transition' using errcode='42501';
+      end if;
+      return new;
+    end if;
+    if new.status <> 'pending' or old.status not in ('pending','confirmed') then
+      raise exception 'Only admins can approve or complete bookings' using errcode='42501';
+    end if;
+  end if;
+
+  select s.duration_minutes, greatest(1,s.minimum_notice_days), greatest(0,s.buffer_minutes)
+    into duration, notice, buffer
+    from public.packages p join public.services s on s.id=p.service_id
+    where p.id=new.package_id and s.id=new.service_id and p.is_active and s.is_active
+      and p.archived_at is null and s.archived_at is null;
+  if not found then raise exception 'Choose an active package belonging to this service' using errcode='23514'; end if;
+  if new.start_time >= new.end_time or
+    extract(epoch from (new.end_time-new.start_time))/60 < coalesce(duration,0) then
+    raise exception 'The selected time must fit the service duration' using errcode='23514';
+  end if;
+  if new.booking_date < studio_today+notice then
+    raise exception 'The selected date does not meet the service minimum notice' using errcode='23514';
+  end if;
+
+  -- Serialize client submissions on a date so direct/concurrent API calls
+  -- cannot bypass the same availability rules enforced by the booking screen.
+  perform pg_advisory_xact_lock(72614,new.booking_date-date '2000-01-01');
+  if exists (select 1 from public.bookings b
+    where b.id<>new.id and b.booking_date=new.booking_date and b.status in ('pending','confirmed')
+      and new.booking_date+new.start_time - make_interval(mins=>buffer) < b.booking_date+b.end_time
+      and new.booking_date+new.end_time + make_interval(mins=>buffer) > b.booking_date+b.start_time) or
+    exists (select 1 from public.time_slots t
+      where t.slot_date=new.booking_date and t.status='unavailable'
+        and new.booking_date+new.start_time - make_interval(mins=>buffer) < t.slot_date+t.end_time
+        and new.booking_date+new.end_time + make_interval(mins=>buffer) > t.slot_date+t.start_time) then
+    raise exception 'That time is no longer available' using errcode='23514';
+  end if;
+  select business_hours into hours from public.studio_settings where id;
+  parsed_hours := regexp_match(coalesce(hours,''),'([0-9]{1,2}:[0-9]{2} [AP]M)\s*-\s*([0-9]{1,2}:[0-9]{2} [AP]M)','i');
+  if parsed_hours is not null then
+    opens := parsed_hours[1]::time; closes := parsed_hours[2]::time;
+  end if;
+  if exists(select 1 from public.time_slots where slot_date=new.booking_date and status='available') then
+    if not exists(select 1 from public.time_slots t where t.slot_date=new.booking_date and t.status='available'
+      and new.start_time>=t.start_time and new.booking_date+new.end_time+make_interval(mins=>buffer)<=t.slot_date+t.end_time) then
+      raise exception 'That time is outside studio availability' using errcode='23514';
+    end if;
+  elsif new.start_time<opens or new.booking_date+new.end_time+make_interval(mins=>buffer)>new.booking_date+closes then
+    raise exception 'That time is outside studio working hours' using errcode='23514';
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public.guard_client_booking_write() from public,anon,authenticated;
+drop trigger if exists client_booking_write_guard on public.bookings;
+create trigger client_booking_write_guard before insert or update on public.bookings
+for each row execute function public.guard_client_booking_write();
+
+-- A client cannot fabricate a confirmed/completed history entry.
+drop policy if exists "Users can create status history for their own bookings" on public.booking_status_history;
+create policy "Users can create status history for their own bookings"
+on public.booking_status_history for insert to authenticated
+with check (changed_by=auth.uid() and status in ('pending','cancelled','expired') and exists(
+  select 1 from public.bookings b where b.id=booking_id and b.client_id=auth.uid() and b.status=booking_status_history.status
+));
+
+-- A data-modifying CTE shares its pre-update snapshot with the history policy.
+-- Insert history in a subsequent statement so the policy sees 'expired'.
+create or replace function public.expire_past_pending_bookings()
+returns integer language plpgsql security invoker set search_path=pg_catalog
+as $$
+declare
+  actor uuid:=auth.uid(); expired_at timestamptz:=clock_timestamp();
+  studio_now timestamp:=expired_at at time zone 'Asia/Manila';
+  expired record; expired_count integer:=0;
+begin
+  if actor is null then raise exception 'Authentication required' using errcode='42501'; end if;
+  for expired in
+    update public.bookings set status='expired' where status='pending'
+      and (booking_date,start_time)<(studio_now::date,studio_now::time)
+      and (client_id=actor or (select public.is_admin()))
+      returning id,booking_date,start_time,end_time
+  loop
+    insert into public.booking_status_history(booking_id,status,changed_by,reason,metadata,created_at)
+      values(expired.id,'expired',actor,'Booking request expired after the scheduled start time passed.',
+        jsonb_build_object('bookingDate',expired.booking_date,'startTime',expired.start_time,
+          'endTime',expired.end_time,'expiredAt',expired_at),expired_at);
+    expired_count:=expired_count+1;
+  end loop;
+  return expired_count;
+end;
+$$;
+revoke all on function public.expire_past_pending_bookings() from public,anon;
+grant execute on function public.expire_past_pending_bookings() to authenticated;
+
+-- Client notification text is untrusted. Generate official titles/bodies here,
+-- validate the booking state, and deduplicate retries under the booking lock.
+create or replace function public.create_admin_booking_notification(p_booking_id uuid,p_title text,p_message text)
+returns void language plpgsql security definer set search_path=pg_catalog
+as $$
+declare b public.bookings; label text; package_name text; body text; canonical_title text;
+begin
+  if auth.uid() is null then raise exception 'Authentication required' using errcode='42501'; end if;
+  select * into b from public.bookings where id=p_booking_id and client_id=auth.uid() for update;
+  if not found then raise exception 'Booking access denied' using errcode='42501'; end if;
+  if p_title='New booking request' and b.status='pending' then canonical_title:='New booking request';
+  elsif p_title='Booking rescheduled' and b.status='pending' then canonical_title:='Booking rescheduled';
+  elsif p_title='Booking cancelled' and b.status='cancelled' then canonical_title:='Booking cancelled';
+  else raise exception 'Invalid booking notification' using errcode='42501'; end if;
+  select coalesce(b.contact_name,p.full_name,'A client') into label from public.profiles p where p.id=b.client_id;
+  select name into package_name from public.packages where id=b.package_id;
+  body := left(label,120)||' — '||coalesce(package_name,'booking')||' ('||b.booking_date::text||', '||b.start_time::text||').';
+  insert into public.notifications(booking_id,title,message,user_id)
+    select b.id,canonical_title,body,p.id from public.profiles p where p.role='admin'
+      and not exists(select 1 from public.notifications n where n.user_id=p.id and n.booking_id=b.id
+        and n.title=canonical_title and n.message=body);
+end;
+$$;
+revoke all on function public.create_admin_booking_notification(uuid,text,text) from public,anon;
+grant execute on function public.create_admin_booking_notification(uuid,text,text) to authenticated;
+drop policy if exists "Clients can create admin booking notifications" on public.notifications;
+
+-- Keep extension functions outside the exposed application schema.
+create schema if not exists extensions;
+alter extension btree_gist set schema extensions;
+
+-- Public image buckets must not host HTML/SVG/executables or unlimited uploads.
+update storage.buckets set
+  file_size_limit=least(coalesce(file_size_limit,8388608),8388608),
+  allowed_mime_types=array['image/jpeg','image/png','image/webp','image/avif','image/heic','image/heif']
+where id in ('profile-images','service-images');
+
+commit;

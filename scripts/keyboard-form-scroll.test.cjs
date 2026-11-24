@@ -19,7 +19,7 @@ function setup(platform = 'android', callbacks = {}) {
     react: {
       useRef: (current) => ({ current }),
       useCallback: (callback) => callback,
-      useEffect: (effect) => cleanups.push(effect()),
+      useEffect: (effect) => { const cleanup = effect(); if (typeof cleanup === 'function') cleanups.push(cleanup); },
     },
     'react/jsx-runtime': { jsx: (type, props) => ({ type, props }) },
     'react-native': {

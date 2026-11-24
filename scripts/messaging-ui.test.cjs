@@ -1,0 +1,226 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const ts = require('typescript');
+const { test } = require('node:test');
+
+function load(file, imports) {
+  const exports = {};
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText, { exports, Date, Promise, Error, Math, Number, Array, require: (name) => {
+    if (!(name in imports)) throw new Error(`Unexpected import: ${name}`);
+    return imports[name];
+  } });
+  return exports;
+}
+const jsx = (type, props, key) => ({ type, props, key });
+function nodes(tree) {
+  const result = [];
+  const visit = (item) => {
+    if (Array.isArray(item)) return item.forEach(visit);
+    if (!item || typeof item !== 'object') return;
+    result.push(item); visit(item.props?.children);
+  };
+  visit(tree); return result;
+}
+const text = (tree) => nodes(tree).filter((node) => node.type === 'Text').map((node) => node.props.children).flat().join(' ');
+function deferred() {
+  let resolve;
+  const promise = new Promise((done) => { resolve = done; });
+  return { promise, resolve };
+}
+const threadId = '11111111-1111-4111-8111-111111111111';
+const bookingId = '22222222-2222-4222-8222-222222222222';
+const message = (changes = {}) => ({ id: 'm1', conversationId: threadId, senderId: 'other', clientSendId: 'send-1', sequence: 1,
+  body: 'Hello', createdAt: '2026-10-11T01:00:00Z', bookingId: null, delivery: 'sent', ...changes });
+
+function harness(options = {}) {
+  let cursor = 0;
+  const slots = [], cleanups = [], focusCallbacks = [], navigation = [], reads = [];
+  const capability = { enabled: true, loading: false, error: null, role: 'client', ...options.capability };
+  const identity = { accountId: 'account-a', role: 'client' };
+  const inbox = { items: [], isLoading: false, isRefreshing: false, error: null, hasMore: false,
+    refresh: () => reads.push('refresh-inbox'), loadMore: () => reads.push('older-inbox'), openClientConversation: async () => threadId, ...options.inbox };
+  const thread = { messages: [], isLoading: false, isRefreshing: false, isLoadingMore: false, error: null, hasMore: false,
+    canSend: true, storageError: null, initialDraft: '', draftLoaded: true, saveDraft: () => {}, send: async () => true,
+    retry: (id) => reads.push(['retry', id]), loadMore: () => reads.push('older-history'), refresh: () => reads.push('refresh-history'),
+    acknowledgeVisible: (seq) => reads.push(['read', seq]), ...options.thread };
+  const react = {
+    memo: (component) => component,
+    useState: (initial) => { const index = cursor++; if (!(index in slots)) slots[index] = typeof initial === 'function' ? initial() : initial;
+      return [slots[index], (next) => { slots[index] = typeof next === 'function' ? next(slots[index]) : next; }]; },
+    useRef: (initial) => { const index = cursor++; return slots[index] ?? (slots[index] = { current: initial }); },
+    useCallback: (callback) => { cursor++; return callback; },
+    useEffect: (effect) => { const index = cursor++; if (!(index in slots)) { slots[index] = true; const cleanup = effect(); if (cleanup) cleanups.push(cleanup); } },
+  };
+  const hooks = { useMessagingCapability: () => capability, useMessagingIdentity: () => identity,
+    refreshMessagingCapability: () => reads.push('refresh-capability'),
+    useMessagingInbox: () => { reads.push('inbox-hook'); return inbox; },
+    useMessagingConversation: (...args) => { reads.push(['history-hook', ...args]); return thread; },
+    useMessagingUnreadCount: () => options.unread ?? 0, useMessagingPendingCount: () => options.pending ?? 0,
+    useMessagingRecoveryHint: () => options.recoveryHint ?? false };
+  const imports = {
+    'react/jsx-runtime': { jsx, jsxs: jsx }, react,
+    'expo-router': { router: { push: (route) => navigation.push(route), replace: (route) => navigation.push(route),
+      canGoBack: () => false, back: () => navigation.push('back') },
+      useFocusEffect: (callback) => { focusCallbacks.push(callback); }, useLocalSearchParams: () => options.params ?? {} },
+    'expo-status-bar': { StatusBar: 'StatusBar' },
+    'react-native': { ...Object.fromEntries(['ActivityIndicator', 'FlatList', 'KeyboardAvoidingView', 'Pressable', 'Text', 'TextInput', 'View'].map((name) => [name, name])), Platform: { OS: 'android' } },
+    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 24, bottom: 16 }) },
+    '@/hooks/use-messaging': hooks, '@/types/messaging': { MESSAGE_MAX_LENGTH: 2000 },
+    './messaging.styles': { messagingStyles: {} },
+  };
+  const module = load('src/features/messaging/messaging-screen.tsx', imports);
+  const entry = load('src/features/messaging/messaging-entry.tsx', imports);
+  const notice = load('src/features/messaging/messaging-pending-notice.tsx', imports);
+  const render = (component, props = {}) => { cursor = 0; focusCallbacks.length = 0; return component(props); };
+  const byLabel = (tree, label) => nodes(tree).find((node) => node.props?.accessibilityLabel === label);
+  return { ...module, ...entry, ...notice, capability, identity, thread, inbox, reads, navigation, render, byLabel,
+    focus: () => focusCallbacks.map((callback) => callback()).filter(Boolean),
+    unmount: () => { cleanups.forEach((cleanup) => cleanup()); } };
+}
+
+test('Disabled, unavailable, and wrong-role routes cannot mount inbox or history controllers', () => {
+  for (const capability of [{ enabled: false }, { loading: true, enabled: false }, { role: 'admin' }, { enabled: false, error: 'Migration unavailable' }]) {
+    const h = harness({ capability, params: { id: threadId } });
+    h.render(h.MessagingInboxScreen, { role: 'client' }); h.render(h.MessagingConversationScreen, { role: 'client' });
+    assert.equal(h.reads.length, 0);
+    assert.equal(h.render(h.MessagingEntry, { role: 'client' }), null);
+  }
+});
+
+test('Invalid direct links remain contained and session changes remount conversation state', () => {
+  const invalid = harness({ params: { id: 'bad', bookingId } });
+  invalid.render(invalid.MessagingConversationScreen, { role: 'client' });
+  assert.equal(invalid.reads.length, 0);
+  const h = harness({ params: { id: [threadId], bookingId: [bookingId] } });
+  const first = h.render(h.MessagingConversationScreen, { role: 'client' });
+  assert.equal(first.props.conversationId, threadId); assert.equal(first.props.bookingId, bookingId);
+  h.identity.accountId = 'account-b';
+  assert.notEqual(h.render(h.MessagingConversationScreen, { role: 'client' }).key, first.key);
+});
+
+test('Messages entry passes booking context and displays a bounded unread badge without inbox reads', () => {
+  const h = harness({ unread: 140 });
+  const entry = h.render(h.MessagingEntry, { role: 'client', bookingId });
+  assert.ok(text(entry).includes('99+')); entry.props.onPress();
+  assert.equal(h.navigation[0].pathname, '/messages'); assert.equal(h.navigation[0].params.bookingId, bookingId);
+  assert.equal(h.reads.length, 0);
+});
+
+test('Inbox preserves existing summaries through refresh errors and paginates explicitly', () => {
+  const h = harness({ inbox: { items: [{ id: threadId, title: 'Studio', unreadCount: 2 }], error: 'Offline', isRefreshing: true, hasMore: true } });
+  const wrapper = h.render(h.MessagingInboxScreen, { role: 'client' });
+  const tree = h.render(wrapper.type, wrapper.props), list = nodes(tree).find((node) => node.type === 'FlatList');
+  assert.equal(list.props.data.length, 1); assert.equal(list.props.refreshing, true);
+  assert.equal(list.props.initialNumToRender, 12); assert.equal(list.props.onEndReached, undefined);
+  list.props.onRefresh(); list.props.ListFooterComponent.props.onPress();
+  assert.ok(h.reads.includes('refresh-inbox')); assert.ok(h.reads.includes('older-inbox'));
+});
+
+test('Opening a conversation blocks duplicate taps and cannot navigate after blur', async () => {
+  for (const blur of [false, true]) {
+    const response = deferred(); let calls = 0;
+    const h = harness({ inbox: { openClientConversation: async () => { calls++; return response.promise; } } });
+    const wrapper = h.render(h.MessagingInboxScreen, { role: 'client' });
+    const tree = h.render(wrapper.type, wrapper.props), cleanup = h.focus();
+    const button = h.byLabel(nodes(tree).find((node) => node.type === 'FlatList').props.ListHeaderComponent, 'Message studio');
+    button.props.onPress(); button.props.onPress(); assert.equal(calls, 1);
+    if (blur) cleanup.forEach((callback) => callback());
+    response.resolve(threadId); await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(h.navigation.length, blur ? 0 : 1);
+  }
+});
+
+test('Conversation virtualizes descending data, keeps cached messages on error, and waits for draft hydration', () => {
+  const h = harness({ params: { id: threadId }, thread: { messages: [message()], error: 'Offline', draftLoaded: false, hasMore: true } });
+  const wrapper = h.render(h.MessagingConversationScreen, { role: 'client' });
+  const tree = h.render(wrapper.type, wrapper.props), list = nodes(tree).find((node) => node.type === 'FlatList');
+  assert.equal(list.props.data.length, 1); assert.equal(list.props.inverted, true);
+  assert.equal(list.props.keyExtractor(message()), 'send-1');
+  assert.equal(nodes(tree).some((node) => node.type === h.MessageComposer), false);
+  list.props.ListFooterComponent.props.onPress(); assert.ok(h.reads.includes('older-history'));
+  h.thread.draftLoaded = true;
+  assert.ok(nodes(h.render(wrapper.type, wrapper.props)).some((node) => node.type === h.MessageComposer));
+});
+
+test('Only visible acknowledged incoming messages advance private read position', () => {
+  const h = harness({ params: { id: threadId } });
+  const wrapper = h.render(h.MessagingConversationScreen, { role: 'client' });
+  const list = nodes(h.render(wrapper.type, wrapper.props)).find((node) => node.type === 'FlatList');
+  list.props.onViewableItemsChanged({ viewableItems: [
+    { isViewable: true, item: message({ sequence: 5 }) },
+    { isViewable: true, item: message({ sequence: 7, senderId: 'account-a' }) },
+    { isViewable: true, item: message({ sequence: 9, delivery: 'queued' }) },
+    { isViewable: false, item: message({ sequence: 12 }) },
+  ] });
+  assert.deepEqual(h.reads.at(-1), ['read', 5]);
+});
+
+test('Failed outgoing rows expose a retry with the original send ID', () => {
+  const h = harness({ params: { id: threadId } });
+  const wrapper = h.render(h.MessagingConversationScreen, { role: 'client' });
+  const list = nodes(h.render(wrapper.type, wrapper.props)).find((node) => node.type === 'FlatList');
+  const row = list.props.renderItem({ item: message({ delivery: 'failed', senderId: 'account-a' }) });
+  const tree = row.type(row.props);
+  h.byLabel(tree, 'Retry sending message').props.onPress(); assert.deepEqual(h.reads.at(-1), ['retry', 'send-1']);
+  const incoming = list.props.renderItem({ item: message({ delivery: 'failed' }) });
+  assert.equal(h.byLabel(incoming.type(incoming.props), 'Retry sending message'), undefined);
+});
+
+test('Composer bounds Unicode text, persists edits locally, and rejects whitespace or unavailable sends', async () => {
+  let sends = 0; const drafts = [];
+  const h = harness(), props = { initialDraft: '', canSend: false, onSaveDraft: (draft) => drafts.push(draft), onSend: async () => { sends++; return true; } };
+  let tree = h.render(h.MessageComposer, props);
+  h.byLabel(tree, 'Message').props.onChangeText('😀'.repeat(2001));
+  tree = h.render(h.MessageComposer, props);
+  assert.equal(Array.from(h.byLabel(tree, 'Message').props.value).length, 2000);
+  assert.equal(Array.from(drafts[0]).length, 2000);
+  h.byLabel(tree, 'Send message').props.onPress(); assert.equal(sends, 0);
+  h.byLabel(tree, 'Message').props.onChangeText('   ');
+  tree = h.render(h.MessageComposer, { ...props, canSend: true });
+  h.byLabel(tree, 'Send message').props.onPress(); assert.equal(sends, 0);
+});
+
+test('Composer retains drafts on failed enqueue and clears only an accepted unchanged draft', async () => {
+  for (const accepted of [false, true]) {
+    const drafts = [], h = harness(), props = { initialDraft: '  hello  ', canSend: true, onSaveDraft: (draft) => drafts.push(draft),
+      onSend: async (body) => { assert.equal(body, 'hello'); return accepted; } };
+    h.byLabel(h.render(h.MessageComposer, props), 'Send message').props.onPress();
+    await new Promise((resolve) => setImmediate(resolve));
+    const tree = h.render(h.MessageComposer, props);
+    assert.equal(h.byLabel(tree, 'Message').props.value, accepted ? '' : '  hello  ');
+    assert.equal(drafts.length, accepted ? 1 : 0);
+    assert.equal(text(tree).includes('Your draft is still here.'), !accepted);
+  }
+});
+
+test('Composer blocks duplicate submissions while enqueue is pending and preserves newer typing', async () => {
+  const response = deferred(), drafts = []; let sends = 0;
+  const h = harness(), props = { initialDraft: 'first', canSend: true, onSaveDraft: (draft) => drafts.push(draft), onSend: () => { sends++; return response.promise; } };
+  let tree = h.render(h.MessageComposer, props), button = h.byLabel(tree, 'Send message');
+  button.props.onPress(); button.props.onPress(); assert.equal(sends, 1);
+  h.byLabel(tree, 'Message').props.onChangeText('second');
+  response.resolve(true); await new Promise((resolve) => setImmediate(resolve));
+  tree = h.render(h.MessageComposer, { ...props, initialDraft: 'stale server draft' });
+  assert.equal(h.byLabel(tree, 'Message').props.value, 'second'); assert.deepEqual(drafts, ['second']);
+});
+
+test('Composer cannot clear persisted drafts after account-scoped unmount', async () => {
+  const response = deferred(), drafts = [];
+  const h = harness(), props = { initialDraft: 'first', canSend: true, onSaveDraft: (draft) => drafts.push(draft), onSend: () => response.promise };
+  h.byLabel(h.render(h.MessageComposer, props), 'Send message').props.onPress(); h.unmount();
+  response.resolve(true); await new Promise((resolve) => setImmediate(resolve)); assert.equal(drafts.length, 0);
+});
+
+test('Logout notice explains actual pending message loss and stays absent with no outbox', () => {
+  const empty = harness(); assert.equal(empty.MessagingPendingNotice(), null);
+  const pending = harness({ pending: 2 }), tree = pending.MessagingPendingNotice();
+  assert.ok(text(tree).includes('2 unsent messages')); assert.ok(text(tree).includes('Logging out removes unsent messages and drafts'));
+  const flagOff = harness({ recoveryHint: true });
+  assert.equal(text(flagOff.MessagingPendingNotice()), 'Unsent messages on this device will be removed when you log out.');
+  const knownCount = harness({ pending: 1, recoveryHint: true });
+  assert.ok(text(knownCount.MessagingPendingNotice()).includes('You have 1 unsent message.'));
+});

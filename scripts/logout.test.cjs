@@ -105,6 +105,7 @@ function clientHarness(signOutPhotoSync) {
     '@/components/logout-confirmation-modal': { LogoutConfirmationModal: 'LogoutConfirmationModal' },
     '@/components/app-alert': { showAppAlert: (...args) => alerts.push(args) },
     '@/components/client-profile-view': { ProfileLoadNotice: 'ProfileLoadNotice', ProfileOverview: 'ProfileOverview', ProfilePage: 'ProfilePage' },
+    '@/features/messaging/messaging-entry': { MessagingEntry: 'MessagingEntry' },
     '@/services/profile': {}, '@/services/auth': { signOutPhotoSync },
   });
   function render() { index = 0; const wrapper = Screen(); return wrapper.type(wrapper.props).props.children; }

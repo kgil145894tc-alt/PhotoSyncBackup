@@ -67,9 +67,9 @@ test('Valid emails still submit with trimming, case normalization, tags, and sub
   ]) {
     const auth = setup();
     const result = await auth.signup(email);
-    assert.equal(auth.calls.length, 2);
-    assert.equal(auth.calls[1][0], 'signup');
-    assert.equal(auth.calls[1][1].email, normalized);
+    assert.equal(auth.calls.length, 1);
+    assert.equal(auth.calls[0][0], 'signup');
+    assert.equal(auth.calls[0][1].email, normalized);
     assert.equal(result.message, 'Account created. Please confirm your email before logging in.');
   }
 });

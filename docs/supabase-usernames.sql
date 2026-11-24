@@ -28,4 +28,5 @@ as $$
   limit 1;
 $$;
 
-grant execute on function public.get_email_for_username(text) to anon, authenticated;
+-- Username is profile display data, never a public email-directory endpoint.
+revoke all on function public.get_email_for_username(text) from public, anon, authenticated;

@@ -6,6 +6,7 @@ import { Stack } from 'expo-router';
 
 import { AppAlertProvider } from '@/components/app-alert';
 import { AuthLoadingScreen } from '@/components/auth-loading-screen';
+import { MessagingBootstrap } from '@/components/messaging-bootstrap';
 import { useAuthRoutingState } from '@/hooks/use-auth-routing';
 
 export const unstable_settings = { initialRouteName: 'login' };
@@ -14,15 +15,16 @@ void SplashScreen.preventAutoHideAsync();
 
 export default function RootLayout() {
   const [fontsLoaded, fontError] = useFonts(appFonts);
-  const { isLoading, role } = useAuthRoutingState();
+  const { isLoading, role, startupError, retryStartup, startupDiagnosticCode } = useAuthRoutingState();
   useEffect(() => {
     if (fontsLoaded || fontError) void SplashScreen.hideAsync();
   }, [fontsLoaded, fontError]);
   if (!fontsLoaded && !fontError) return null;
-  if (isLoading) return <AuthLoadingScreen />;
+  if (isLoading || startupError) return <AuthLoadingScreen error={startupError} onRetry={retryStartup} diagnosticCode={startupDiagnosticCode} />;
 
   return (
     <AppAlertProvider>
+      <MessagingBootstrap />
       <Stack
         screenOptions={{
           animation: 'none',

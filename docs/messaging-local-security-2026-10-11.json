@@ -1,0 +1,52 @@
+{
+  "recordedAt": "2026-10-11T12:13:25.841Z",
+  "target": "exclusive-local-fixture",
+  "apiOrigin": "http://127.0.0.1:55421",
+  "hostedProjectsModified": false,
+  "cliVersion": "2.120.0",
+  "dockerDesktopVersion": "4.94.0",
+  "realtimeVersion": "v2.140.10",
+  "regression": {
+    "passed": 659,
+    "failed": 0,
+    "skipped": 0
+  },
+  "lintPassed": true,
+  "typecheckPassed": true,
+  "realAuthApiPassed": true,
+  "mixedSenderConcurrencyPassed": true,
+  "privateRealtimePassed": true,
+  "modernApiKeysUsed": true,
+  "disposableIdentitiesCreatedAndDeletedPerRun": 5,
+  "noEmailOrPushSent": true,
+  "immediateCachedChannelRevocationProven": false,
+  "postflight": {
+    "flags": {
+      "enabled": false,
+      "allow_all": false,
+      "push_enabled": false,
+      "realtime_enabled": false
+    },
+    "counts": {
+      "bookings": 0,
+      "profiles": 0,
+      "auth_users": 0,
+      "push_tokens": 0,
+      "auth_sessions": 0,
+      "messaging_admins": 0,
+      "messaging_messages": 0,
+      "messaging_allowlist": 0,
+      "messaging_push_jobs": 0,
+      "messaging_rate_limits": 0,
+      "messaging_participants": 0,
+      "messaging_conversations": 0
+    },
+    "server_version": "17.11"
+  },
+  "sourceSha256": {
+    "docs/staging-bootstrap.sql": "2dc51db11651feebfd800bd5f0867195032c6f62c8d199add5b5cd0bf3c89dff",
+    "scripts/messaging-backend-auth.verify.cjs": "17def6391834aa65bd996fbbf4e54b25d2af1d17c040e4e2f4c6e1e976397330",
+    "scripts/messaging-auth-verifier-safety.cjs": "127a17ec18681caabb8a67899f3fe876037215415f1d2f695def3bdd34fe8243",
+    "scripts/messaging-realtime-auth.verify.cjs": "f3b77f6743964d0f8b9561a10cd627b0526afe872867b3bc507ee5fe9ef1fe2a"
+  }
+}

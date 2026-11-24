@@ -15,12 +15,6 @@ type NotificationRow = {
   user_id: string;
 };
 
-type AdminNotificationValues = {
-  bookingId: string;
-  message: string;
-  title: string;
-};
-
 export async function createAdminBookingSubmittedNotifications({
   bookingId,
   clientName,
@@ -90,31 +84,8 @@ async function createAdminBookingNotifications({
     return;
   }
 
-  await createAdminBookingNotificationsFallback({
-    bookingId,
-    message,
-    title,
-  });
-}
-
-async function createAdminBookingNotificationsFallback({
-  bookingId,
-  message,
-  title,
-}: AdminNotificationValues) {
-  if (!supabase) return;
-
-  const { data: admins } = await supabase.from('profiles').select('id').eq('role', 'admin');
-  const notifications = (admins ?? []).map((admin) => ({
-    booking_id: bookingId,
-    message,
-    title,
-    user_id: admin.id,
-  }));
-
-  if (notifications.length) {
-    await supabase.from('notifications').insert(notifications);
-  }
+  // The server owns notification content and recipient selection. A direct
+  // insert fallback would bypass validation and is intentionally unavailable.
 }
 
 export async function createClientBookingStatusNotification({

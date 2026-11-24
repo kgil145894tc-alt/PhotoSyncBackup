@@ -18,7 +18,7 @@ import Svg, { Path } from 'react-native-svg';
 import { AuthBrand } from '@/components/auth-brand';
 import { AuthTextField } from '@/components/auth-text-field';
 import { useMountedRef } from '@/hooks/use-mounted-ref';
-import { signInWithGoogle } from '@/services/google-auth';
+import { isGoogleSignInAvailableInBuild, signInWithGoogle } from '@/services/google-auth';
 import {
   sendPasswordResetEmail,
   signInWithPhotoSync,
@@ -38,7 +38,7 @@ const screenConfig = {
   },
   login: {
     actionLabel: 'Login',
-    fields: ['Email or Username', 'Password'],
+    fields: ['Email', 'Password'],
     footerLabel: 'New to PhotoSync? ',
     footerAction: 'Create an account',
     footerRoute: '/create-account',
@@ -177,7 +177,7 @@ export function AuthRouteScreen({ variant }: AuthRouteScreenProps) {
                 disabled={isSubmitting}
                 onPress={() => {
                   setAuthMessage('');
-                  const loginValue = fieldValues['Email or Username'] ?? '';
+                  const loginValue = fieldValues.Email ?? '';
                   setResetEmail(loginValue.includes('@') ? loginValue : '');
                   setIsForgotPasswordVisible(true);
                 }}
@@ -247,7 +247,7 @@ export function AuthRouteScreen({ variant }: AuthRouteScreenProps) {
                   const result =
                     variant === 'login'
                       ? await signInWithPhotoSync(
-                          fieldValues['Email or Username'] ?? '',
+                          fieldValues.Email ?? '',
                           fieldValues.Password ?? '',
                         )
                       : await signUpClientAccount({
@@ -282,7 +282,7 @@ export function AuthRouteScreen({ variant }: AuthRouteScreenProps) {
                 {isSubmitting ? 'Please wait...' : config.actionLabel}
               </Text>
             </Pressable>
-            {(Platform.OS === 'android' || Platform.OS === 'web') && (
+            {(Platform.OS === 'android' || Platform.OS === 'web') && isGoogleSignInAvailableInBuild() && (
               <Pressable accessibilityRole="button" accessibilityLabel="Sign in with Google"
                 accessibilityState={{ busy: isSubmitting, disabled: isSubmitting }}
                 disabled={isSubmitting} onPress={handleGoogleSignIn}

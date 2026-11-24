@@ -20,6 +20,7 @@ import Svg, { Circle, Path } from "react-native-svg";
 
 import { LogoutConfirmationModal } from "@/components/logout-confirmation-modal";
 import { AdminBrandHeader } from "@/components/admin-brand-header";
+import { MessagingEntry } from '@/features/messaging/messaging-entry';
 import { signOutPhotoSync } from "@/services/auth";
 import {
   formatBusinessHours,
@@ -211,6 +212,8 @@ function PhotographerProfileContent({ studio }: { studio: ReturnType<typeof useA
           <Text style={styles.simpleProfileName}>{studioName || "Admin"}</Text>
           <Text style={styles.simpleProfileRole}>Studio Administrator</Text>
         </View>
+
+        <MessagingEntry role="admin" />
 
         <View style={styles.studioSettingsCard}>
           <Text style={styles.studioSettingsTitle}>Studio Information</Text>

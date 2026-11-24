@@ -611,6 +611,7 @@ test('Push arrival and tap invalidate the inbox, preserve navigation, and clean 
       callback('INITIAL_SESSION', { user: { id: 'account-a' } });
     } } } },
     '@/services/notification-events': { emitNotificationsChanged: () => { changes++; } },
+    '@/services/messaging/events': { acceptMessageNotification: () => false },
   });
   const cleanup = observePushNotificationResponses();
   received(payload);

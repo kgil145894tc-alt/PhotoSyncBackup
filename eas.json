@@ -13,6 +13,23 @@
       "environment": "preview",
       "distribution": "internal"
     },
+    "staging-development": {
+      "environment": "development",
+      "developmentClient": true,
+      "distribution": "internal",
+      "env": {
+        "PHOTOSYNC_BUILD_ENV": "staging",
+        "EXPO_PUBLIC_SUPABASE_URL": "https://unhpqrgbpxjozsiitiiq.supabase.co"
+      }
+    },
+    "staging-preview": {
+      "environment": "preview",
+      "distribution": "internal",
+      "env": {
+        "PHOTOSYNC_BUILD_ENV": "staging",
+        "EXPO_PUBLIC_SUPABASE_URL": "https://unhpqrgbpxjozsiitiiq.supabase.co"
+      }
+    },
     "production": {
       "environment": "production",
       "autoIncrement": true

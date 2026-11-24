@@ -288,6 +288,7 @@ function screenHarness(initialStudio, auth = {}) {
       ScrollView: 'ScrollView', RefreshControl: 'RefreshControl', useWindowDimensions: () => ({ width: 390 }) },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }, 'react-native-svg': {},
     '@/components/logout-confirmation-modal': { LogoutConfirmationModal: 'LogoutConfirmationModal' },
+    '@/features/messaging/messaging-entry': { MessagingEntry: 'MessagingEntry' },
     '@/components/admin-brand-header': {}, '@/hooks/use-bottom-nav-height': { useBottomNavHeight: () => 70 },
     '@/hooks/use-client-nav-scroll': { useClientNavScroll: () => ({}) },
     '@/hooks/use-mounted-ref': { useMountedRef: () => mounted },

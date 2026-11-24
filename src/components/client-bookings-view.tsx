@@ -2,6 +2,7 @@ import { Image, type ImageSource } from 'expo-image';
 import { router } from 'expo-router';
 import { FlatList, Pressable, ScrollView, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
+import { MessagingEntry } from '@/features/messaging/messaging-entry';
 
 import { fallbackPortraitPackages } from '@/data/service-catalog';
 import {
@@ -395,6 +396,7 @@ export function BookingDetailView({
           <Text style={styles.reason}>{booking.rejectionReason}</Text>
         ) : null}
       </View>
+      <MessagingEntry role="client" bookingId={booking.id} />
       {canCancel ? (
         <Pressable
           accessibilityRole="button"

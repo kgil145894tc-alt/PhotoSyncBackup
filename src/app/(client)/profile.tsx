@@ -10,6 +10,7 @@ import { LogoutConfirmationModal } from '@/components/logout-confirmation-modal'
 import { showAppAlert } from '@/components/app-alert';
 import { signOutPhotoSync } from '@/services/auth';
 import { ProfileLoadNotice, ProfileOverview, ProfilePage } from '@/components/client-profile-view';
+import { MessagingEntry } from '@/features/messaging/messaging-entry';
 
 export default function ProfileScreen() {
   const state = useClientProfile();
@@ -48,6 +49,7 @@ function ProfileContent({ state }: { state: ReturnType<typeof useClientProfile> 
         onRefresh={() => { if (!isSigningOut) void state.refresh(); }} />}>
       <ProfileLoadNotice error={state.error} isRefreshing={state.isRefreshing}
         onRetry={() => { void state.refresh(); }} />
+      <MessagingEntry role="client" />
       <ProfileOverview
         profile={state.profile}
         isLoading={state.isLoading}

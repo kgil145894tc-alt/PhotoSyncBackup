@@ -2,6 +2,10 @@ import { supabase } from '@/lib/supabase';
 
 let pendingSignIn: Promise<{ message?: string }> | null = null;
 
+export function isGoogleSignInAvailableInBuild() {
+  return true;
+}
+
 export function signInWithGoogle(): Promise<{ message?: string }> {
   if (pendingSignIn) return pendingSignIn;
   const attempt = performSignIn().finally(() => {

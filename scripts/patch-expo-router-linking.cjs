@@ -2,6 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const PATCH_MARKER = '// PhotoSync: defer initial linking state updates until commit.';
+const QUERY_MARKER = '// PhotoSync: support the patched query-string default export.';
 
 function replaceOnce(source, from, to) {
   if (!source.includes(from) || source.indexOf(from) !== source.lastIndexOf(from)) {
@@ -53,6 +54,16 @@ function patchNativeLinking(source) {
   return result.replace(/\n/g, eol);
 }
 
+function patchQueryStringInterop(source) {
+  if (source.includes(QUERY_MARKER)) return source;
+  const eol = source.includes('\r\n') ? '\r\n' : '\n';
+  return replaceOnce(source.replace(/\r\n/g, '\n'),
+    'const queryString = __importStar(require("query-string"));',
+    `${QUERY_MARKER}
+const queryStringModule = require("query-string");
+const queryString = queryStringModule.default ?? queryStringModule;`).replace(/\n/g, eol);
+}
+
 function applyPatch() {
   const packageRoot = path.dirname(require.resolve('expo-router/package.json'));
   const { version } = JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
@@ -64,8 +75,19 @@ function applyPatch() {
   const original = fs.readFileSync(target, 'utf8');
   const patched = patchNativeLinking(original);
   if (patched !== original) fs.writeFileSync(target, patched);
-  console.log(`Expo Router ${version}: initial linking lifecycle guard applied.`);
+  for (const relative of [
+    'build/fork/getPathFromState.js',
+    'build/fork/getPathFromState-forks.js',
+    'build/react-navigation/core/getStateFromPath.js',
+    'build/react-navigation/core/getPathFromState.js',
+  ]) {
+    const queryTarget = path.join(packageRoot, relative);
+    const queryOriginal = fs.readFileSync(queryTarget, 'utf8');
+    const queryPatched = patchQueryStringInterop(queryOriginal);
+    if (queryPatched !== queryOriginal) fs.writeFileSync(queryTarget, queryPatched);
+  }
+  console.log(`Expo Router ${version}: initial linking guard and patched query-string compatibility applied.`);
 }
 
-module.exports = { patchNativeLinking };
+module.exports = { patchNativeLinking, patchQueryStringInterop };
 if (require.main === module) applyPatch();

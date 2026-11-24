@@ -1,3 +1,4 @@
+import Constants from 'expo-constants';
 import * as Crypto from 'expo-crypto';
 
 import { supabase } from '@/lib/supabase';
@@ -5,7 +6,14 @@ import { GOOGLE_WEB_CLIENT_ID } from '@/services/google-config';
 
 let pendingSignIn: Promise<{ message?: string }> | null = null;
 
+export function isGoogleSignInAvailableInBuild() {
+  return Constants.expoConfig?.extra?.photosyncNativeGoogleEnabled !== false;
+}
+
 export function signInWithGoogle(): Promise<{ message?: string }> {
+  if (!isGoogleSignInAvailableInBuild()) {
+    return Promise.resolve({ message: 'Use email and password to sign in to this test build.' });
+  }
   // Share one attempt even if two handlers run before React disables controls.
   if (pendingSignIn) return pendingSignIn;
   const attempt = performSignIn().finally(() => {

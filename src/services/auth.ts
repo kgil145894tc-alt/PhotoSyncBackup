@@ -12,23 +12,21 @@ type AuthResult = {
   route?: AuthRedirectRoute;
 };
 
-export async function signInWithPhotoSync(emailOrUsername: string, password: string): Promise<AuthResult> {
-  const loginId = emailOrUsername.trim().toLowerCase();
+export async function signInWithPhotoSync(emailInput: string, password: string): Promise<AuthResult> {
+  const email = emailInput.trim().toLowerCase();
 
-  if (!loginId || !password) {
-    return { message: 'Please enter your email/username and password.' };
+  if (!email || !password) {
+    return { message: 'Please enter your email and password.' };
+  }
+
+  if (!/^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/.test(email)) {
+    return { message: 'Please sign in with your email address or Google.' };
   }
 
   if (!supabase) {
     return {
       message: 'Supabase is not connected yet. Please check your .env values.',
     };
-  }
-
-  const email = loginId.includes('@') ? loginId : await getEmailForUsername(loginId);
-
-  if (!email) {
-    return { message: 'No account found with that username.' };
   }
 
   const { data, error } = await withTimeout(
@@ -85,19 +83,8 @@ export async function signUpClientAccount({
 
   if (!supabase) {
     return {
-      message: 'Supabase is not connected yet. Continuing with the client prototype.',
-      route: '/home',
+      message: 'Supabase is not connected yet. Please check your .env values.',
     };
-  }
-
-  try {
-    const existingUsernameEmail = await getEmailForUsername(normalizedUsername);
-
-    if (existingUsernameEmail) {
-      return { message: 'That username is already taken. Please choose another one.' };
-    }
-  } catch (error) {
-    return { message: error instanceof Error ? error.message : 'Username setup could not be checked.' };
   }
 
   const { data, error } = await withTimeout(
@@ -141,30 +128,6 @@ export async function signUpClientAccount({
   }
 
   return { route: '/home' };
-}
-
-async function getEmailForUsername(username: string) {
-  const normalizedUsername = normalizeUsername(username);
-  const usernameError = validateUsername(normalizedUsername);
-
-  if (usernameError || !supabase) {
-    return null;
-  }
-
-  const { data, error } = await withTimeout(
-    supabase.rpc('get_email_for_username', { p_username: normalizedUsername }),
-    'Username login is taking too long. Please check your internet connection.',
-  );
-
-  if (error) {
-    throw new Error(
-      error.message.toLowerCase().includes('function')
-        ? 'Username login is not set up yet. Run docs/supabase-usernames.sql in Supabase SQL Editor.'
-        : error.message,
-    );
-  }
-
-  return typeof data === 'string' && data ? data : null;
 }
 
 export async function signOutPhotoSync() {

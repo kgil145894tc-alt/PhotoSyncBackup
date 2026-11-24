@@ -47,6 +47,7 @@ create table if not exists public.bookings (
   start_time time not null,
   end_time time not null,
   status text not null default 'pending' check (status in ('pending', 'confirmed', 'completed', 'rejected', 'cancelled', 'expired')),
+  rejection_reason text,
   notes text,
   people_count text,
   shoot_location text,

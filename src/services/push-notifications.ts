@@ -5,6 +5,7 @@ import { Platform } from 'react-native';
 
 import { supabase } from '@/lib/supabase';
 import { emitNotificationsChanged } from '@/services/notification-events';
+import { acceptMessageNotification } from '@/services/messaging/events';
 
 const ANDROID_BOOKING_CHANNEL_ID = 'photosync-bookings';
 let currentPushAccountId: string | null = null;
@@ -30,6 +31,7 @@ if (supabase) {
 }
 
 type PushNotificationSyncReason =
+  | 'build-disabled'
   | 'permission-denied'
   | 'push-token-unavailable'
   | 'signed-out'
@@ -73,6 +75,9 @@ Notifications.setNotificationHandler({
 });
 
 export async function syncPushNotificationToken() {
+  if (Constants.expoConfig?.extra?.photosyncNativePushEnabled === false) {
+    return skippedPushSync('build-disabled', 'Push notifications are disabled in this test build.');
+  }
   if (!supabase || Platform.OS === 'web') {
     return Platform.OS === 'web'
       ? skippedPushSync('web', 'Push notifications are skipped on web.')
@@ -151,18 +156,22 @@ export function observePushNotificationResponses() {
 
   const lastResponse = Notifications.getLastNotificationResponse();
 
-  if (lastResponse?.notification && isCurrentAccountNotification(lastResponse.notification)) {
+  if (lastResponse?.notification && handleMessageNotification(lastResponse.notification, true)) {
+    // Messaging waits for auth/role restoration and verifies conversation access.
+  } else if (lastResponse?.notification && isCurrentAccountNotification(lastResponse.notification)) {
     emitNotificationsChanged();
     redirectFromNotification(lastResponse.notification);
   }
 
   const subscription = Notifications.addNotificationResponseReceivedListener((response) => {
+    if (handleMessageNotification(response.notification, true)) return;
     if (!isCurrentAccountNotification(response.notification)) return;
     emitNotificationsChanged();
     redirectFromNotification(response.notification);
   });
 
   const receivedSubscription = Notifications.addNotificationReceivedListener((notification) => {
+    if (handleMessageNotification(notification, false)) return;
     if (!isCurrentAccountNotification(notification)) return;
     emitNotificationsChanged();
   });
@@ -171,6 +180,10 @@ export function observePushNotificationResponses() {
     subscription.remove();
     receivedSubscription.remove();
   };
+}
+
+function handleMessageNotification(notification: Notifications.Notification, navigate: boolean) {
+  return acceptMessageNotification(notification.request.content.data ?? {}, currentPushAccountId, navigate);
 }
 
 async function getExpoPushToken({ requestPermission = true } = {}): Promise<PushTokenResult> {

@@ -304,6 +304,7 @@ test('Admin Requests sends status/date/search to the paged hook and renders card
 test('Client collection virtualizes rows, shows global filter totals and owns pull refresh without a parent ScrollView', () => {
   const jsx = (type, props) => ({ type, props });
   const { BookingCollection } = load('src/components/client-bookings-view.tsx', {
+    '@/features/messaging/messaging-entry': { MessagingEntry: 'MessagingEntry' },
     'react/jsx-runtime': { jsx, jsxs: jsx }, 'expo-image': {}, 'expo-router': {},
     'react-native': { FlatList: 'FlatList', Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', View: 'View' },
     'react-native-svg': {}, '@/data/service-catalog': {}, '@/services/admin-bookings': {},

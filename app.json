@@ -51,7 +51,9 @@
           "imageWidth": 132
         }
       ],
-      "react-native-nitro-google-signin"
+      "react-native-nitro-google-signin",
+      "expo-sqlite",
+      "expo-secure-store"
     ],
     "experiments": {
       "typedRoutes": true,
