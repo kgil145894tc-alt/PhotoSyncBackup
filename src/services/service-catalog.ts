@@ -2,9 +2,11 @@ import { supabase } from '@/lib/supabase';
 import { fallbackPortraitPackages, fallbackServices, getFallbackServiceBySlug } from '@/data/service-catalog';
 import { createAuditLog } from '@/services/audit-log';
 import { emitCatalogChanged } from '@/services/catalog-events';
-import { AdminServiceCatalog, ClientServiceCatalog, PackageCatalogItem, ServiceCatalogItem, ServiceHighlight, ServiceSlug } from '@/types/services';
+import { AdminServiceCatalog, ClientServiceCatalog, EventRole, PackageCatalogItem, ServiceCatalogItem, ServiceCategory, ServiceHighlight, ServiceSlug } from '@/types/services';
 
 type ServiceRow = {
+  service_category: ServiceCategory | null;
+  required_event_roles: EventRole[];
   archived_at?: string | null;
   buffer_minutes: number | null;
   description: string | null;
@@ -31,6 +33,8 @@ type PackageRow = {
 };
 
 export type ServiceFormValues = {
+  serviceCategory: ServiceCategory;
+  requiredEventRoles: EventRole[];
   basePrice: number;
   bufferMinutes: number | null;
   description: string;
@@ -109,7 +113,7 @@ export async function getAdminServiceCatalog(
   const connection = supabase;
   const [serviceRows, packageRows] = await Promise.all([
     readCatalogRows<ServiceRow>((from, to) => connection.from('services')
-      .select('id, slug, name, description, duration_minutes, buffer_minutes, minimum_notice_days, price, image_url, is_active, archived_at')
+      .select('id, slug, name, description, duration_minutes, buffer_minutes, minimum_notice_days, price, image_url, is_active, archived_at, service_category, required_event_roles')
       .is('archived_at', null)
       .order('created_at', { ascending: true }).order('id', { ascending: true }).range(from, to), isSessionCurrent),
     readCatalogRows<PackageRow>((from, to) => connection.from('packages')
@@ -140,7 +144,7 @@ export async function getClientServiceCatalog(
   const connection = supabase;
   const [allServices, allPackages] = await Promise.all([
     readCatalogRows<ServiceRow>((from, to) => connection.from('services')
-      .select('id, slug, name, description, duration_minutes, buffer_minutes, minimum_notice_days, price, image_url, is_active, archived_at')
+      .select('id, slug, name, description, duration_minutes, buffer_minutes, minimum_notice_days, price, image_url, is_active, archived_at, service_category, required_event_roles')
       .is('archived_at', null).eq('is_active', true).order('created_at', { ascending: true }).order('id', { ascending: true }).range(from, to), isSessionCurrent),
     readCatalogRows<PackageRow>((from, to) => connection.from('packages')
       .select('id, service_id, name, badge, price, inclusions, image_url, is_active, archived_at')
@@ -165,11 +169,11 @@ export async function getClientServiceCatalog(
 export async function getBookablePackage(id: string, serviceId: string): Promise<PackageCatalogItem | null> {
   if (!supabase) throw new Error('Services are not connected yet.');
   const { data, error } = await supabase.from('packages')
-    .select('id, service_id, name, badge, price, inclusions, image_url, is_active, archived_at, services:service_id(is_active, archived_at, duration_minutes, buffer_minutes, minimum_notice_days)')
+    .select('id, service_id, name, badge, price, inclusions, image_url, is_active, archived_at, services:service_id(is_active, archived_at, duration_minutes, buffer_minutes, minimum_notice_days, service_category)')
     .is('archived_at', null).eq('id', id).eq('service_id', serviceId).maybeSingle();
   if (error) throw error;
   const row = data as unknown as (PackageRow & { services: Pick<ServiceRow,
-    'is_active' | 'archived_at' | 'duration_minutes' | 'buffer_minutes' | 'minimum_notice_days'> | null }) | null;
+    'is_active' | 'archived_at' | 'duration_minutes' | 'buffer_minutes' | 'minimum_notice_days' | 'service_category'> | null }) | null;
   if (!row || row.archived_at != null || row.id !== id || row.service_id !== serviceId || !row.is_active
     || !row.services?.is_active || row.services.archived_at != null) return null;
   if (!Number.isFinite(Number(row.price)) || row.price === null || Number(row.price) < 0) {
@@ -179,10 +183,10 @@ export async function getBookablePackage(id: string, serviceId: string): Promise
 }
 
 function mapClientPackageRow(row: PackageRow, index: number, service: Pick<ServiceRow,
-  'duration_minutes' | 'buffer_minutes' | 'minimum_notice_days'>): PackageCatalogItem {
+  'duration_minutes' | 'buffer_minutes' | 'minimum_notice_days' | 'service_category'>): PackageCatalogItem {
   return { ...mapPackageRow(row, index, service.duration_minutes, service.buffer_minutes, service.minimum_notice_days),
     badge: row.badge ?? undefined, bufferMinutes: service.buffer_minutes,
-    durationMinutes: service.duration_minutes, minimumNoticeDays: service.minimum_notice_days };
+    durationMinutes: service.duration_minutes, minimumNoticeDays: service.minimum_notice_days, serviceCategory: service.service_category };
 }
 
 export async function saveServiceCategory(values: ServiceFormValues) {
@@ -191,6 +195,8 @@ export async function saveServiceCategory(values: ServiceFormValues) {
   }
 
   const payload = {
+    service_category: values.serviceCategory,
+    required_event_roles: values.requiredEventRoles,
     description: values.description.trim(),
     buffer_minutes: values.bufferMinutes,
     duration_minutes: values.durationMinutes,
@@ -361,6 +367,8 @@ function mapServiceRow(row: ServiceRow, index: number, packageCounts: ReadonlyMa
     cardDescription: formatServiceCardDescription(description),
     cardTitle: row.name,
     category: row.name.toUpperCase(),
+    serviceCategory: row.service_category ?? null,
+    requiredEventRoles: row.required_event_roles ?? [],
     description,
     durationMinutes: row.duration_minutes ?? fallback.durationMinutes,
     id: row.id,

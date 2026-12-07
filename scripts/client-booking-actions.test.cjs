@@ -50,6 +50,7 @@ function screenHarness(overrides = {}, params = {}, mounted = { current: true })
     '@/hooks/use-client-nav-scroll': { useClientNavScroll: () => ({}) },
     '@/hooks/use-mounted-ref': { useMountedRef: () => mounted },
     '@/hooks/use-paged-client-bookings': { usePagedClientBookings: () => state },
+    '@/hooks/use-booking-photographers': { useBookingPhotographers: () => state.assignments },
     '@/components/app-alert': { showAppAlert: (...args) => alerts.push(args) },
     '@/services/booking-draft': { setSelectedPackage: (value) => packageSelections.push(value) },
     '@/services/client-bookings': { getClientReschedulePackage: (...args) => services.reschedule(...args) },
@@ -88,6 +89,82 @@ test('My Bookings preserves visible cards and filter state during refresh/error,
   assert.equal(pulls, 1);
   assert.equal(collection.props.error, 'Showing previously loaded data.');
   assert.equal(screen.node('MobilePage').props.scrollable, false);
+});
+
+test('My Bookings and the detail view show the latest photographer while retaining booking status', () => {
+  const screen = screenHarness({ bookings: [booking({ status: 'confirmed' })], assignments: { names: { b1: 'First photographer' } } });
+  assert.equal(screen.node('Collection').props.bookings[0].assignedPhotographer, 'First photographer');
+  screen.node('Collection').props.onSelect(booking());
+  assert.equal(screen.node('Detail').props.booking.assignedPhotographer, 'First photographer');
+  screen.state.assignments = { names: { b1: 'Replacement photographer' } };
+  assert.equal(screen.node('Detail').props.booking.assignedPhotographer, 'Replacement photographer');
+  assert.equal(screen.node('Detail').props.booking.status, 'confirmed');
+});
+
+test('My Bookings refreshes saved event assignments and distinguishes assignment read failures', () => {
+  let refreshes = 0;
+  const team = { name: 'Saved event team', members: ['Photographer'] };
+  const screen = screenHarness({
+    bookings: [booking({ status: 'confirmed', serviceCategory: 'large_event' })],
+    assignments: { events: { b1: team }, namesError: true, refresh: () => { refreshes++; } },
+  });
+  const collection = screen.node('Collection');
+  assert.equal(collection.props.bookings[0].assignedEventTeam, team);
+  assert.equal(collection.props.assignmentLookups.eventTeam, 'loaded');
+  assert.equal(collection.props.assignmentLookups.photographer, 'unavailable');
+  collection.props.onRefresh();
+  assert.equal(refreshes, 1);
+  collection.props.onSelect(booking());
+  screen.state.assignments = { events: { b1: { ...team, members: ['Saved member · Photographer'] } } };
+  assert.equal(screen.node('Detail').props.booking.assignedEventTeam.members[0], 'Saved member · Photographer');
+});
+
+test('List cards and booking detail render saved assignments and hide them on pending bookings', () => {
+  const jsx = (type, props) => ({ type, props });
+  const { BookingCollection, BookingDetailView } = loadModule('src/components/client-bookings-view.tsx', {
+    'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
+    'expo-image': { Image: 'Image' }, 'expo-router': { router: {} }, 'react-native-svg': {},
+    'react-native': Object.fromEntries(['FlatList', 'Pressable', 'ScrollView', 'Text', 'View'].map((name) => [name, name])),
+    '@/features/messaging/messaging-entry': { MessagingEntry: 'MessagingEntry' },
+    '@/data/service-catalog': { fallbackPortraitPackages: [{ name: 'Portrait', image: 'image' }] },
+    '@/services/admin-bookings': { formatBookingDate: String, formatBookingTimeRange: String, formatShortBookingDate: String },
+    '@/styles/client-bookings.styles': { clientBookingsStyles: {} },
+    '@/styles/responsive.styles': { responsiveStyles: {} },
+  });
+  const lookups = { photographer: 'loaded', eventTeam: 'loaded' };
+  const nodes = (node) => Array.isArray(node) ? node.flatMap(nodes)
+    : !node?.props ? [] : typeof node.type === 'function' && node.type.name === 'BookingAssignment'
+      ? nodes(node.type(node.props)) : [node, ...nodes(node.props.children)];
+  const render = (item, assignmentLookups = lookups) => {
+    const props = { booking: item, assignmentLookups };
+    const collection = BookingCollection({ bookings: [item], assignmentLookups, activeFilter: 'all' });
+    const card = collection.props.renderItem({ item });
+    return [nodes(card.type(card.props)), nodes(BookingDetailView(props))];
+  };
+  const hasText = (view, value) => view.some((node) => node.type === 'Text' && node.props.children === value);
+  const regular = booking({ status: 'confirmed', shootLocation: '', serviceCategory: 'regular', assignedPhotographer: 'Saved photographer' });
+  const members = ['Photographer', 'Sample member · Videographer', 'Assistant Photographer', 'Assistant Videographer', 'Editor (Same-Day Event)'];
+  const event = { ...regular, serviceCategory: 'large_event', assignedEventTeam: { name: 'Saved event team', members } };
+  for (const view of render(regular)) {
+    assert.ok(hasText(view, 'Saved photographer'));
+    assert.ok(hasText(view, 'Photographer'));
+  }
+  for (const view of render(event)) {
+    assert.ok(hasText(view, 'Saved event team'));
+    assert.ok(!hasText(view, 'Saved photographer'));
+    for (const member of members) assert.ok(hasText(view, member), member);
+  }
+  for (const view of render({ ...event, status: 'pending' })) {
+    assert.ok(!hasText(view, 'Saved event team'));
+    assert.ok(!hasText(view, 'Saved photographer'));
+    assert.ok(!hasText(view, 'Awaiting Photographer Assignment.'));
+  }
+  for (const view of render({ ...event, assignedEventTeam: undefined })) {
+    assert.ok(hasText(view, 'Awaiting Photographer Assignment.'));
+  }
+  for (const view of render({ ...event, assignedEventTeam: undefined }, { ...lookups, eventTeam: 'unavailable' })) {
+    assert.ok(hasText(view, 'Assignment unavailable.'));
+  }
 });
 
 test('Initial client read failure and sign-out show an error without claiming there are no bookings', () => {

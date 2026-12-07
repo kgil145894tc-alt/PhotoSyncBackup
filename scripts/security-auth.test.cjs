@@ -37,5 +37,6 @@ test('Email login normalizes its address and retains authenticated role routing'
 test('Disconnected signup fails closed instead of granting prototype access', async () => {
   const s=setup(false);
   const result=await s.auth.signUpClientAccount({email:'alice@example.test',fullName:'Alice',username:'alice',password:'long-test-password'});
-  assert.equal(result.route,undefined); assert.match(result.message,/not connected/);
+  assert.equal(result.route,undefined);
+  assert.equal(result.message,"We couldn't create your account right now. Please try again later.");
 });

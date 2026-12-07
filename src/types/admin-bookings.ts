@@ -1,6 +1,11 @@
+import { type ServiceCategory } from '@/types/services';
+
 export type BookingStatus = 'cancelled' | 'completed' | 'confirmed' | 'expired' | 'pending' | 'rejected';
 
 export type AdminBookingRequest = {
+  assignedPhotographer?: string;
+  serviceCategory?: ServiceCategory | null;
+  assignedEventTeam?: { name: string; members: string[] };
   bookingDate: string;
   clientAvatarUrl?: string | null;
   clientEmail: string;

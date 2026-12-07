@@ -10,6 +10,7 @@ import Svg, { Circle, Path } from 'react-native-svg';
 
 import { showAppAlert } from '@/components/app-alert';
 import { AdminBrandHeader } from '@/components/admin-brand-header';
+import { EventTeamManagement } from '@/components/event-team-management';
 import { useAdminServiceCatalog } from '@/hooks/use-admin-service-catalog';
 import { useMountedRef } from '@/hooks/use-mounted-ref';
 import {
@@ -24,7 +25,7 @@ import {
 import { photographerStyles as styles } from '@/styles/photographer.styles';
 import { adminColors } from '@/styles/admin-theme';
 import { serviceFormStyles as formStyles } from '@/styles/service-form.styles';
-import { type PackageCatalogItem, type ServiceCatalogItem } from '@/types/services';
+import { eventPositionRoles, eventRoles, serviceCategories, type PackageCatalogItem, type ServiceCatalogItem, type ServiceCategory } from '@/types/services';
 
 const thumbnailToneStyles = [
   styles.serviceThumbTone1,
@@ -52,6 +53,7 @@ function PhotographerServicesContent({ catalog }: { catalog: ReturnType<typeof u
   const [editingService, setEditingService] = useState<ServiceCatalogItem | null>(null);
   const [isPackageFormVisible, setIsPackageFormVisible] = useState(false);
   const [isServiceFormVisible, setIsServiceFormVisible] = useState(false);
+  const [showEventRoster, setShowEventRoster] = useState(false);
   const [isDeletingPackage, setIsDeletingPackage] = useState(false);
   const [isDeletingService, setIsDeletingService] = useState(false);
   const [pendingDeletePackage, setPendingDeletePackage] = useState<PackageCatalogItem | null>(null);
@@ -187,6 +189,11 @@ function PhotographerServicesContent({ catalog }: { catalog: ReturnType<typeof u
             </View>) : (<View style={styles.servicesCategoryIntro}>
               <Text style={styles.servicesCategoryTitle}>Services</Text>
               <Text style={styles.servicesCategorySubtitle}>Manage your service categories and packages.</Text>
+              <Pressable accessibilityRole="button" accessibilityState={{ expanded: showEventRoster }}
+                onPress={() => setShowEventRoster((visible) => !visible)}>
+                <Text style={formStyles.label}>{showEventRoster ? 'Hide Event Teams' : 'Manage Event Teams'}</Text>
+              </Pressable>
+              {showEventRoster ? <EventTeamManagement /> : null}
               <Pressable
                 accessibilityLabel="Add service category"
                 accessibilityRole="button"
@@ -366,6 +373,9 @@ function AdminServiceItem({
         <Image contentFit="cover" source={service.image} style={styles.servicesCategoryFigmaImage} />
         <View style={styles.servicesCategoryFigmaCopy}>
           <Text style={styles.servicesCategoryFigmaName}>{service.name}</Text>
+          <Text style={styles.servicesCategoryFigmaCount}>
+            {service.serviceCategory ? serviceCategories[service.serviceCategory] : 'Category not set'}
+          </Text>
           <Text style={styles.servicesCategoryFigmaCount}>{formatPackageCount(service.packageCount)}</Text>
           {!service.isActive ? (
             <Text style={styles.servicesCategoryFigmaCount}>Inactive · Edit to enable</Text>
@@ -464,16 +474,17 @@ function ServiceFormModal({
 }) {
   const mounted = useMountedRef();
   const [basePrice, setBasePrice] = useState(service ? String(service.basePrice) : '');
-  const [bufferMinutes, setBufferMinutes] = useState(service?.bufferMinutes ? String(service.bufferMinutes) : '30');
+  const [bufferMinutes, setBufferMinutes] = useState(String(service?.bufferMinutes ?? 30));
   const [description, setDescription] = useState(service?.description ?? '');
   const [durationHours, setDurationHours] = useState(service?.durationMinutes ? formatDurationHours(service.durationMinutes) : '');
   const [durationMinutes, setDurationMinutes] = useState(service?.durationMinutes ? formatDurationMinutes(service.durationMinutes) : '');
   const [formError, setFormError] = useState<string | null>(null);
   const [isActive, setIsActive] = useState(service?.isActive ?? true);
   const [isSaving, setIsSaving] = useState(false);
-  const [minimumNoticeDays, setMinimumNoticeDays] = useState(service?.minimumNoticeDays ? String(service.minimumNoticeDays) : '1');
+  const [minimumNoticeDays, setMinimumNoticeDays] = useState(String(service?.minimumNoticeDays ?? 1));
   const [pickedImage, setPickedImage] = useState<ImagePicker.ImagePickerAsset | null>(null);
   const [name, setName] = useState(service?.name ?? '');
+  const [serviceCategory, setServiceCategory] = useState<ServiceCategory | null>(service?.serviceCategory ?? null);
 
   async function handleSave() {
     if (isSaving) {
@@ -482,12 +493,24 @@ function ServiceFormModal({
 
     setFormError(null);
 
+    if (!serviceCategory) {
+      setFormError('Please select a service category.');
+      return;
+    }
+    const duration = getDurationTotalMinutes(durationHours, durationMinutes);
+    if (!duration || duration > (serviceCategory === 'regular' ? 120 : 1439)) {
+      setFormError(serviceCategory === 'regular'
+        ? 'Enter a regular service duration between 1 and 120 minutes.'
+        : 'Enter a duration between 1 minute and 23 hours 59 minutes.');
+      return;
+    }
+
     if (!name.trim()) {
       setFormError('Please enter a service category name.');
       return;
     }
 
-    const generatedSlug = toSlug(name);
+    const generatedSlug = service && name.trim() === service.name ? service.slug : toSlug(name);
 
     if (!generatedSlug) {
       setFormError('Please use letters or numbers in the service category name.');
@@ -517,12 +540,14 @@ function ServiceFormModal({
       basePrice: Number(basePrice || 0),
       bufferMinutes: bufferMinutes ? Math.round(Number(bufferMinutes)) : 0,
       description,
-      durationMinutes: getDurationTotalMinutes(durationHours, durationMinutes),
+      durationMinutes: duration,
       id: service?.id,
       imageUrl: uploadedImageUrl ?? service?.imageUrl ?? null,
       isActive,
       minimumNoticeDays: minimumNoticeDays ? Math.round(Number(minimumNoticeDays)) : 0,
       name,
+      serviceCategory,
+      requiredEventRoles: serviceCategory === 'large_event' ? eventPositionRoles : [],
       slug: generatedSlug,
     };
     const result = await saveServiceCategory(formValues);
@@ -554,10 +579,29 @@ function ServiceFormModal({
         visible={visible}>
         <View style={formStyles.sectionCard}>
           <FormInput label="Service Name" onChangeText={setName} required value={name} />
+          <View accessibilityRole="radiogroup" accessibilityLabel="Service Category">
+            <Text style={formStyles.label}>Service Category <Text style={formStyles.required}>*</Text></Text>
+            {(Object.keys(serviceCategories) as ServiceCategory[]).map((category) => (
+              <Pressable key={category} accessibilityRole="radio"
+                accessibilityState={{ checked: serviceCategory === category }}
+                onPress={() => { setServiceCategory(category); setFormError(null); }}
+                style={[formStyles.selectInput, serviceCategory === category && formStyles.selectInputOpen]}>
+                <Text style={formStyles.inputText}>{serviceCategory === category ? '● ' : '○ '}{serviceCategories[category]}</Text>
+              </Pressable>
+            ))}
+          </View>
           <FormInput label="Description" multiline onChangeText={setDescription} value={description} />
           <FormInput keyboardType="numeric" label="Base Price" onChangeText={setBasePrice} required value={basePrice} />
         </View>
         <View style={formStyles.sectionCard}>
+          {serviceCategory === 'large_event' ? (
+            <View>
+              <Text style={formStyles.label}>Required Event Team Positions</Text>
+              {eventPositionRoles.map((role) => (
+                <Text key={role} style={formStyles.inputText}>{eventRoles[role]}</Text>
+              ))}
+            </View>
+          ) : null}
           <View style={formStyles.fieldRow}>
             <FormInput compact keyboardType="numeric" label="Duration Hours" onChangeText={setDurationHours} value={durationHours} />
             <FormInput compact keyboardType="numeric" label="Duration Minutes" onChangeText={setDurationMinutes} value={durationMinutes} />

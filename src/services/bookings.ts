@@ -59,6 +59,7 @@ export async function submitBookingRequest(): Promise<SubmitBookingResult> {
   }
   if (confirmedPackage.priceAmount !== selectedPackage.priceAmount || confirmedPackage.name !== selectedPackage.name
     || confirmedPackage.durationMinutes !== selectedPackage.durationMinutes
+    || confirmedPackage.serviceCategory !== selectedPackage.serviceCategory
     || confirmedPackage.bufferMinutes !== selectedPackage.bufferMinutes
     || confirmedPackage.minimumNoticeDays !== selectedPackage.minimumNoticeDays) emitCatalogChanged();
   setSelectedPackage(confirmedPackage);
@@ -69,6 +70,9 @@ export async function submitBookingRequest(): Promise<SubmitBookingResult> {
     durationMinutes: confirmedPackage.durationMinutes ?? 0,
     minimumNoticeDays: confirmedPackage.minimumNoticeDays ?? 1,
   };
+  if (confirmedPackage.serviceCategory === 'regular' && getTimeRangeMinutes(schedule.startTime, schedule.endTime) > 120) {
+    return { success: false, message: 'A regular photography booking cannot exceed two hours.' };
+  }
 
   if (serviceRules.durationMinutes > 0 && getTimeRangeMinutes(schedule.startTime, schedule.endTime) < serviceRules.durationMinutes) {
     return {

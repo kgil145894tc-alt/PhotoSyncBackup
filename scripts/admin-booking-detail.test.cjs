@@ -403,6 +403,8 @@ function screenHarness(detail = {}, mounted = { current: true }, params = { id: 
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
     'react-native-svg': {}, '@/components/admin-brand-header': {},
     '@/components/app-alert': { showAppAlert: (...args) => alerts.push(args) },
+    '@/components/photographer-assignment': { PhotographerAssignment: 'PhotographerAssignment' },
+    '@/components/event-team-assignment': { EventTeamAssignment: 'EventTeamAssignment' },
     '@/hooks/use-bottom-nav-height': { useBottomNavHeight: () => 70 },
     '@/hooks/use-mounted-ref': { useMountedRef: () => mounted },
     '@/hooks/use-admin-booking-detail': { useAdminBookingDetail: (id) => { assert.equal(id, typeof params.id === 'string' ? params.id : params.id?.[0] ?? ''); return value; } },
@@ -432,6 +434,14 @@ function screenHarness(detail = {}, mounted = { current: true }, params = { id: 
     button: (label) => render().find((node) => node.type === 'Pressable' && text(node) === label),
     texts: () => render().filter((node) => node.type === 'Text').map((node) => node.props.children) };
 }
+
+test('Existing confirmed requests expose photographer assignment for the original booking ID', () => {
+  const screen = screenHarness();
+  const assignment = () => screen.render().find((node) => node.type === 'PhotographerAssignment');
+  assert.equal(assignment(), undefined);
+  screen.value.booking = { ...screen.value.booking, status: 'confirmed' };
+  assert.equal(assignment().props.bookingId, 'b1');
+});
 
 test('Detail screen keeps cached content during refresh and failures, supports native pull, and stops loading on missing rows', () => {
   let pulls = 0;

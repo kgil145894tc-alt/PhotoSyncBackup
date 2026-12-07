@@ -1,6 +1,6 @@
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useCallback, useMemo, useRef, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { type CSSProperties, useCallback, useMemo, useRef, useState } from 'react';
+import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { showAppAlert } from '@/components/app-alert';
 import { FlowSteps, MobilePage } from '@/components/mobile-page';
 import { MotionPressable } from '@/components/motion-pressable';
@@ -24,6 +24,19 @@ import { getStudioDateTime } from '@/services/calendar-date-guards';
 import { responsiveStyles as styles } from '@/styles/responsive.styles';
 import { type CalendarDaySummary, type CalendarTimeSlot } from '@/types/calendar';
 const weekDays = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
+const preferredTimePlaceholder = 'Select your preferred time';
+const webTimeSelect: CSSProperties = {
+  width: '100%',
+  minHeight: 48,
+  padding: '0 12px',
+  border: '1px solid #8AA3C3',
+  borderRadius: 10,
+  boxSizing: 'border-box',
+  backgroundColor: '#FFFFFF',
+  color: '#142C4C',
+  fontFamily: 'Inter, sans-serif',
+  fontSize: 16,
+};
 export default function BookingScheduleScreen() {
   const { bookingId, mode } = useLocalSearchParams<{
     bookingId?: string;
@@ -41,6 +54,7 @@ export default function BookingScheduleScreen() {
   const [isSavingReschedule, setIsSavingReschedule] = useState(false);
   const selectedPackage = getSelectedPackage();
   const requiredDurationMinutes = selectedPackage.durationMinutes ?? 0;
+  const maximumDurationMinutes = selectedPackage.serviceCategory === 'regular' ? 120 : Infinity;
   const bufferMinutes = selectedPackage.bufferMinutes ?? 0;
   const minimumNoticeDays = selectedPackage.minimumNoticeDays ?? 1;
   const earliestBookableDate = addDaysToDateString(
@@ -52,12 +66,16 @@ export default function BookingScheduleScreen() {
   const calendarMonth = selection.month < earliestMonth ? earliestMonth : selection.month;
   const selectedDate = selection.date < earliestBookableDate ? earliestBookableDate : selection.date;
   const [preferredSlot, setPreferredSlot] = useState<{ key: string; id: string } | null>(null);
+  const [openSlotKey, setOpenSlotKey] = useState<string | null>(null);
   const calendar = useClientBookingCalendar({ month: calendarMonth, date: selectedDate,
     durationMinutes: requiredDurationMinutes, bufferMinutes });
   const { daySummaries, timeSlots } = calendar;
-  const selectedSlot = timeSlots.find((slot) => preferredSlot?.key === calendar.slotKey &&
-    slot.id === preferredSlot.id && isClientSelectableSlot(slot, requiredDurationMinutes)) ??
-    timeSlots.find((slot) => isClientSelectableSlot(slot, requiredDurationMinutes)) ?? null;
+  const timeSelectionKey = `${selectedPackage.id}:${calendar.slotKey}`;
+  const availableSlots = timeSlots.filter((slot) =>
+    isClientSelectableSlot(slot, requiredDurationMinutes, maximumDurationMinutes));
+  const selectedSlot = preferredSlot?.key === timeSelectionKey
+    ? availableSlots.find((slot) => slot.id === preferredSlot.id)
+    : undefined;
   const isBusy = isCheckingAvailability || isSavingReschedule;
 
   useFocusEffect(useCallback(() => {
@@ -74,23 +92,30 @@ export default function BookingScheduleScreen() {
 
     return map;
   }, [daySummaries]);
-  const availableSlotCount = timeSlots.filter((slot) =>
-    isClientSelectableSlot(slot, requiredDurationMinutes),
-  ).length;
   const isSelectedDateBookable = isBookableDate(
     selectedDate,
     earliestBookableDate,
   );
-  const canContinue =
-    !calendar.isSlotsLoading && !calendar.slotsError &&
-    isSelectedDateBookable &&
-    selectedSlot?.status === 'available' &&
-    doesSlotFitDuration(selectedSlot, requiredDurationMinutes);
+  const timePickerDisabled = isBusy || calendar.isSlotsLoading || Boolean(calendar.slotsError) ||
+    !isSelectedDateBookable || availableSlots.length === 0;
+  const timePickerOpen = !timePickerDisabled && openSlotKey === timeSelectionKey;
+  const canContinue = !timePickerDisabled && Boolean(selectedSlot);
+
+  function chooseSlot(id: string) {
+    if (timePickerDisabled || acting.current || !focused.current || selection.version !== selectionVersion.current ||
+      !availableSlots.some((slot) => slot.id === id)) return;
+    const version = ++selectionVersion.current;
+    setSelection((current) => ({ ...current, version }));
+    setPreferredSlot({ key: timeSelectionKey, id });
+    setOpenSlotKey(null);
+  }
 
   function changeMonth(monthOffset: number) {
     if (acting.current || !focused.current) return;
     if (monthOffset < 0 && calendarMonth <= earliestMonth) return;
     const version = ++selectionVersion.current;
+    setPreferredSlot(null);
+    setOpenSlotKey(null);
     setSelection((current) => {
       const month = current.month < earliestMonth ? earliestMonth : current.month;
       const nextMonth = addMonthsToMonthPrefix(month, monthOffset);
@@ -122,8 +147,10 @@ export default function BookingScheduleScreen() {
         return;
       }
       const availableSelectedSlot = slots.find((slot) => slot.id === slotToConfirm.id &&
-        isClientSelectableSlot(slot, requiredDurationMinutes));
+        isClientSelectableSlot(slot, requiredDurationMinutes, maximumDurationMinutes));
       if (!availableSelectedSlot) {
+        setPreferredSlot(null);
+        setOpenSlotKey(null);
         showAppAlert('Slot already taken', 'That time was just booked. Please choose another available slot.');
         return;
       }
@@ -228,7 +255,7 @@ export default function BookingScheduleScreen() {
                   disabled={disabled}
                   selected={selected && !disabled && !unavailable}
                   onPress={() => {
-                    if (acting.current || !focused.current || tooSoon) return;
+                    if (acting.current || !focused.current || tooSoon || selected) return;
                     if (unavailable) {
                       showAppAlert(
                         'Date unavailable',
@@ -237,6 +264,8 @@ export default function BookingScheduleScreen() {
                       return;
                     }
                     const version = ++selectionVersion.current;
+                    setPreferredSlot(null);
+                    setOpenSlotKey(null);
                     setSelection({ month: getMonthPrefix(day.date), date: day.date, version });
                   }}
                   style={[
@@ -259,10 +288,10 @@ export default function BookingScheduleScreen() {
           </View>
         ))}
       </View>
-      <Text style={styles.heading}>Available Time</Text>
+      <Text style={styles.heading}>Preferred Time</Text>
       <Text style={styles.text}>
         {formatSelectedDate(selectedDate)}
-        {!calendar.isSlotsLoading && !calendar.slotsError ? ` · ${availableSlotCount} available slots.` : ''}{' '}
+        {' · '}
         {formatRequiredTimeMessage(requiredDurationMinutes, bufferMinutes)}
       </Text>
       {calendar.isSlotsLoading ? (
@@ -274,56 +303,43 @@ export default function BookingScheduleScreen() {
             <Text style={styles.label}>Try again</Text>
           </Pressable>
         </View>
-      ) : timeSlots.length === 0 && (
-        <Text style={styles.text}>
-          No available times for this date. Please select another day.
-        </Text>
+      ) : availableSlots.length === 0 || !isSelectedDateBookable ? (
+        <Text accessibilityLiveRegion="polite" style={styles.text}>No available time slots for this date.</Text>
+      ) : null}
+      {Platform.OS === 'web' ? (
+        <select aria-label="Preferred Time" disabled={timePickerDisabled} value={selectedSlot?.id ?? ''}
+          onChange={(event) => chooseSlot(event.currentTarget.value)} style={webTimeSelect}>
+          <option value="" disabled>{preferredTimePlaceholder}</option>
+          {!calendar.isSlotsLoading && !calendar.slotsError && isSelectedDateBookable ? availableSlots.map((slot) => (
+            <option key={slot.id} value={slot.id}>{formatSlotTimeRange(slot)}</option>
+          )) : null}
+        </select>
+      ) : (
+        <View style={styles.field}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Preferred Time"
+            accessibilityValue={{ text: selectedSlot ? formatSlotTimeRange(selectedSlot) : preferredTimePlaceholder }}
+            accessibilityState={{ expanded: timePickerOpen, disabled: timePickerDisabled }} disabled={timePickerDisabled}
+            onPress={() => setOpenSlotKey(timePickerOpen ? null : timeSelectionKey)}
+            style={[styles.input, styles.row, timePickerDisabled && styles.disabled]}>
+            <Text style={[styles.text, { flex: 1 }]}>
+              {selectedSlot ? formatSlotTimeRange(selectedSlot) : preferredTimePlaceholder}
+            </Text>
+            <Text style={styles.label}>{timePickerOpen ? '⌃' : '⌄'}</Text>
+          </Pressable>
+          {timePickerOpen ? (
+            <ScrollView nestedScrollEnabled style={[styles.card, { maxHeight: 240, padding: 4 }]}>
+              {availableSlots.map((slot) => (
+                <Pressable key={slot.id} accessibilityRole="button"
+                  accessibilityState={{ selected: selectedSlot?.id === slot.id }}
+                  onPress={() => chooseSlot(slot.id)}
+                  style={[styles.chip, selectedSlot?.id === slot.id && styles.selectedChip]}>
+                  <Text style={styles.text}>{formatSlotTimeRange(slot)}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+          ) : null}
+        </View>
       )}
-      <View style={styles.wrapRow}>
-        {timeSlots.map((slot) => {
-          const tooShort = !doesSlotFitDuration(slot, requiredDurationMinutes);
-          const disabled = isBusy || !isClientSelectableSlot(
-            slot,
-            requiredDurationMinutes,
-          );
-          return (
-            <MotionPressable
-              key={slot.id}
-              accessibilityRole="button"
-              accessibilityState={{
-                selected: selectedSlot?.id === slot.id,
-                disabled,
-              }}
-              disabled={disabled}
-              selected={selectedSlot?.id === slot.id && !disabled}
-              onPress={() => {
-                if (!acting.current && focused.current && !disabled) {
-                  const version = ++selectionVersion.current;
-                  setSelection((current) => ({ ...current, version }));
-                  setPreferredSlot({ key: calendar.slotKey, id: slot.id });
-                }
-              }}
-              style={[
-                styles.chip,
-                { flexBasis: 140, flexGrow: 1, gap: 4 },
-                selectedSlot?.id === slot.id && styles.selectedChip,
-                disabled && styles.disabled,
-              ]}
-            >
-              <Text style={[styles.label, styles.centeredText]}>
-                {formatSlotTimeRange(slot)}
-              </Text>
-              <Text style={[styles.text, styles.centeredText]}>
-                {formatClientSlotStatus(
-                  slot,
-                  requiredDurationMinutes,
-                  tooShort,
-                )}
-              </Text>
-            </MotionPressable>
-          );
-        })}
-      </View>
       <MotionPressable
         accessibilityRole="button"
         disabled={!canContinue || isBusy}
@@ -347,31 +363,13 @@ export default function BookingScheduleScreen() {
     </MobilePage>
   );
 }
-function formatClientSlotStatus(
-  slot: CalendarTimeSlot,
-  requiredDurationMinutes: number,
-  isTooShort: boolean,
-) {
-  if (slot.status === 'booked') {
-    return 'Booked';
-  }
-
-  if (slot.status === 'unavailable') {
-    return 'Unavailable';
-  }
-
-  if (isTooShort) {
-    return `Needs ${formatDurationLabel(requiredDurationMinutes)}`;
-  }
-
-  return 'Available';
-}
-
 function isClientSelectableSlot(
   slot: CalendarTimeSlot,
   requiredDurationMinutes: number,
+  maximumDurationMinutes: number,
 ) {
   return (
+    getSlotDurationMinutes(slot) <= maximumDurationMinutes &&
     slot.status === 'available' &&
     doesSlotFitDuration(slot, requiredDurationMinutes)
   );

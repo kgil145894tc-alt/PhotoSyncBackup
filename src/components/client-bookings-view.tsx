@@ -20,10 +20,13 @@ import {
 } from '@/types/admin-bookings';
 
 export type BookingFilter = 'all' | 'approved' | 'cancelled' | 'pending';
+type AssignmentLookup = 'loaded' | 'loading' | 'unavailable';
+export type BookingAssignmentLookups = { photographer: AssignmentLookup; eventTeam: AssignmentLookup };
 const filters: BookingFilter[] = ['all', 'pending', 'approved', 'cancelled'];
 
 export function BookingCollection({
   bookings,
+  assignmentLookups,
   isLoading,
   activeFilter,
   onFilterChange,
@@ -39,6 +42,7 @@ export function BookingCollection({
   navScroll,
 }: {
   bookings: AdminBookingRequest[];
+  assignmentLookups: BookingAssignmentLookups;
   isLoading: boolean;
   activeFilter: BookingFilter;
   onFilterChange: (filter: BookingFilter) => void;
@@ -71,7 +75,7 @@ export function BookingCollection({
       windowSize={7}
       refreshing={!isLoading && isRefreshing}
       onRefresh={onRefresh}
-      renderItem={({ item }) => <BookingCard booking={item} onPress={() => onSelect(item)} />}
+      renderItem={({ item }) => <BookingCard booking={item} assignmentLookups={assignmentLookups} onPress={() => onSelect(item)} />}
       ListFooterComponent={hasMore ? <Pressable accessibilityRole="button" disabled={isRefreshing || isLoadingMore}
         onPress={onLoadMore} style={[styles.secondaryButton, { marginTop: 16 }]}>
         <Text style={styles.secondaryText}>{isLoadingMore ? 'Loading more…' : 'Load more'}</Text>
@@ -256,16 +260,22 @@ function BookingEmptyState() {
 
 function BookingCard({
   booking,
+  assignmentLookups,
   onPress,
 }: {
   booking: AdminBookingRequest;
+  assignmentLookups: BookingAssignmentLookups;
   onPress: () => void;
 }) {
   const status = getBookingStatusStyle(booking.status);
+  const assignment = getDisplayedAssignment(booking, assignmentLookups);
+  const assignmentLabel = assignment?.members?.length
+    ? [assignment.title, ...assignment.members].join(', ')
+    : assignment?.title;
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`View ${booking.packageName}, ${status.label}, ${formatShortBookingDate(booking.bookingDate)}`}
+      accessibilityLabel={[`View ${booking.packageName}`, status.label, formatShortBookingDate(booking.bookingDate), assignmentLabel].filter(Boolean).join(', ')}
       onPress={onPress}
       style={({ pressed }) => [
         styles.card,
@@ -299,6 +309,7 @@ function BookingCard({
           </Text>
         </View>
       </View>
+      {assignment ? <BookingAssignment assignment={assignment} /> : null}
       <View style={styles.cardFooter}>
         <Text style={styles.linkText}>View booking</Text>
         <View style={styles.chevron}>
@@ -323,17 +334,20 @@ function BookingBadge({ booking }: { booking: AdminBookingRequest }) {
 
 export function BookingDetailView({
   booking,
+  assignmentLookups,
   isRescheduling,
   onCancel,
   onReschedule,
 }: {
   booking: AdminBookingRequest;
+  assignmentLookups: BookingAssignmentLookups;
   isRescheduling: boolean;
   onCancel: () => void;
   onReschedule: () => void;
 }) {
   const status = getBookingStatusStyle(booking.status);
   const info = getStatusCopy(booking.status);
+  const assignment = getDisplayedAssignment(booking, assignmentLookups);
   const canCancel = booking.status === 'pending';
   const canReschedule =
     booking.status === 'pending' || booking.status === 'confirmed';
@@ -371,6 +385,7 @@ export function BookingDetailView({
           />
         ) : null}
       </View>
+      {assignment ? <BookingAssignment assignment={assignment} /> : null}
       <View
         style={[
           styles.statusPanel,
@@ -440,6 +455,45 @@ export function BookingDetailView({
         </Pressable>
       )}
     </>
+  );
+}
+
+type DisplayedAssignment = { title: string; members?: string[] };
+
+function getDisplayedAssignment(
+  booking: AdminBookingRequest,
+  lookups: BookingAssignmentLookups,
+): DisplayedAssignment | null {
+  if (booking.status !== 'confirmed' && booking.status !== 'completed') return null;
+
+  const isEvent = booking.serviceCategory === 'large_event';
+  if (isEvent && booking.assignedEventTeam) {
+    return { title: booking.assignedEventTeam.name, members: booking.assignedEventTeam.members };
+  }
+  if (!isEvent && booking.assignedPhotographer) {
+    return { title: booking.assignedPhotographer, members: ['Photographer'] };
+  }
+  if (booking.status !== 'confirmed') return null;
+
+  const lookup = isEvent ? lookups.eventTeam : lookups.photographer;
+  const title = lookup === 'unavailable' ? 'Assignment unavailable.'
+    : lookup === 'loading' ? 'Checking assignment…'
+    : 'Awaiting Photographer Assignment.';
+  return { title };
+}
+
+function BookingAssignment({ assignment }: { assignment: DisplayedAssignment }) {
+  return (
+    <View style={styles.assignment}>
+      <Text style={styles.detailValue}>{assignment.title}</Text>
+      {assignment.members?.length ? (
+        <View style={styles.assignmentPositions}>
+          {assignment.members.map((member, index) => (
+            <Text key={`${index}:${member}`} style={styles.assignmentPosition}>{member}</Text>
+          ))}
+        </View>
+      ) : null}
+    </View>
   );
 }
 

@@ -21,6 +21,8 @@ type CancelBookingRow = {
 };
 
 type ReschedulePackageRow = {
+  service_category?: PackageCatalogItem['serviceCategory'];
+  service_duration_minutes?: number | null;
   client_id: string;
   id: string;
   package_id: string;
@@ -140,6 +142,8 @@ export async function getClientReschedulePackage(id: string, { expectedAccountId
       service_id,
       package_id,
       status,
+      service_category,
+      service_duration_minutes,
       services:service_id(name, duration_minutes, buffer_minutes, minimum_notice_days),
       packages:package_id(name, badge, price, inclusions, image_url, is_active)
     `)
@@ -166,7 +170,8 @@ export async function getClientReschedulePackage(id: string, { expectedAccountId
       badge: booking.packages?.badge ?? fallback.badge,
       bufferMinutes: booking.services?.buffer_minutes ?? fallback.bufferMinutes,
       details: inclusions.join('\n'),
-      durationMinutes: booking.services?.duration_minutes ?? fallback.durationMinutes,
+      durationMinutes: booking.service_duration_minutes ?? booking.services?.duration_minutes ?? fallback.durationMinutes,
+      serviceCategory: booking.service_category,
       id: booking.package_id,
       image: booking.packages?.image_url ? { uri: booking.packages.image_url } : fallback.image,
       imageUrl: booking.packages?.image_url,
@@ -204,6 +209,8 @@ export async function rescheduleClientBooking(id: string, schedule: BookingSched
       service_id,
       package_id,
       status,
+      service_category,
+      service_duration_minutes,
       services:service_id(name, duration_minutes, buffer_minutes, minimum_notice_days),
       packages:package_id(name)
     `)
@@ -221,9 +228,13 @@ export async function rescheduleClientBooking(id: string, schedule: BookingSched
   }
 
   const booking = bookingData as unknown as ReschedulePackageRow;
-  const durationMinutes = Number(booking.services?.duration_minutes ?? 0);
+  const durationMinutes = Number(booking.service_duration_minutes ?? booking.services?.duration_minutes ?? 0);
   const bufferMinutes = Number(booking.services?.buffer_minutes ?? 0);
   const minimumNoticeDays = Number(booking.services?.minimum_notice_days ?? 1);
+
+  if (booking.service_category === 'regular' && getTimeRangeMinutes(schedule.startTime, schedule.endTime) > 120) {
+    return { message: 'A regular photography booking cannot exceed two hours.', success: false };
+  }
 
   if (durationMinutes > 0 && getTimeRangeMinutes(schedule.startTime, schedule.endTime) < durationMinutes) {
     return { message: 'This time slot is too short for the selected service.', success: false };

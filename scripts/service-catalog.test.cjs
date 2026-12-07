@@ -5,6 +5,11 @@ const vm = require('node:vm');
 const { test } = require('node:test');
 const ts = require('typescript');
 
+const serviceTypes = {};
+vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/types/services.ts'), 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS },
+}).outputText, { exports: serviceTypes });
+
 const fallbackService = { id: 'sample-service', slug: 'portrait', description: 'Sample', basePrice: 500,
   durationMinutes: 60, bufferMinutes: 30, minimumNoticeDays: 1, image: 'sample-service-image' };
 const fallbackPackage = { id: 'sample-package', priceAmount: 500, image: 'sample-package-image' };
@@ -55,6 +60,118 @@ function setup({ serviceRows = [], packageRows = [], failTable, failFrom = 0, on
   });
   return { api: exports, queries, events, audit, order, rpcs };
 }
+
+test('Service create and edit persist category and roles, and the catalog reloads both', async () => {
+  const { api, queries } = setup({ serviceRows: [{
+    ...serviceRow, service_category: 'large_event', required_event_roles: ['photographer', 'videographer'],
+  }] });
+  const form = { name: 'Portrait', slug: 'portrait', basePrice: 1500, durationMinutes: 480,
+    bufferMinutes: 15, minimumNoticeDays: 3, description: '', isActive: true,
+    serviceCategory: 'large_event', requiredEventRoles: ['photographer', 'videographer'] };
+  assert.equal((await api.saveServiceCategory(form)).success, true);
+  assert.equal((await api.saveServiceCategory({ ...form, id: 's1', durationMinutes: 90,
+    serviceCategory: 'regular', requiredEventRoles: [] })).success, true);
+  const writes = queries.flatMap((query) => query.operations.filter(([method]) => method === 'insert' || method === 'update'));
+  assert.equal(writes[0][1].service_category, 'large_event');
+  assert.deepEqual(writes[0][1].required_event_roles, ['photographer', 'videographer']);
+  assert.equal(writes[1][1].service_category, 'regular');
+  const catalog = await api.getAdminServiceCatalog();
+  assert.equal(catalog.services[0].serviceCategory, 'large_event');
+  assert.deepEqual(catalog.services[0].requiredEventRoles, ['photographer', 'videographer']);
+});
+
+test('Add and Edit Service require a category and show the five required event positions', async () => {
+  const page = fs.readFileSync(path.join(__dirname, '../src/app/photographer/services.tsx'), 'utf8');
+  const form = page.slice(page.indexOf('function ServiceFormModal('), page.indexOf('function PackageFormModal('));
+  const helpers = page.slice(page.indexOf('function toSlug('), page.indexOf('function formatPackageCount('));
+  const output = ts.transpileModule(form + helpers + '\nexports.Form = ServiceFormModal;', {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText;
+  const state = [];
+  const saves = [];
+  let cursor = 0;
+  const jsx = (type, props) => ({ type, props });
+  const exports = {};
+  vm.runInNewContext(output, {
+    exports,
+    require: () => ({ jsx, jsxs: jsx }),
+    useMountedRef: () => ({ current: true }),
+    useState(value) {
+      const index = cursor++;
+      if (!(index in state)) state[index] = value;
+      return [state[index], (next) => { state[index] = typeof next === 'function' ? next(state[index]) : next; }];
+    },
+    formStyles: {},
+    Modal: 'Modal', View: 'View', Text: 'Text', Pressable: 'Pressable',
+    CatalogFormLayout: 'CatalogFormLayout', FormInput: 'FormInput',
+    ImagePickerField: 'ImagePickerField', ActiveToggle: 'ActiveToggle',
+    uploadPickedImage: async () => null,
+    saveServiceCategory: async (values) => { saves.push(values); return { success: true }; },
+    ...serviceTypes,
+  });
+  const components = (node) => Array.isArray(node) ? node.flatMap(components)
+    : node?.props ? [node, ...components(node.props.children)] : [];
+  const render = (service = null) => {
+    cursor = 0;
+    return components(exports.Form({ service, services: [], visible: true, onClose() {}, onSaved: async () => {} }));
+  };
+  const select = (nodes, label) => nodes.find((node) =>
+    node.type === 'Pressable' && components(node).some((child) => child.type === 'Text' && child.props.children.includes(label)));
+  const layout = (nodes) => nodes.find((node) => node.type === 'CatalogFormLayout').props;
+  const input = (nodes, label) => nodes.find((node) => node.type === 'FormInput' && node.props.label === label).props;
+  let nodes = render();
+  assert.equal(select(nodes, 'Regular Photography Service').props.accessibilityState.checked, false);
+  assert.equal(select(nodes, 'Large Event Service').props.accessibilityState.checked, false);
+  await layout(nodes).onSave();
+  assert.equal(layout(render()).formError, 'Please select a service category.');
+  assert.equal(saves.length, 0);
+  select(nodes, 'Regular Photography Service').props.onPress();
+  input(nodes, 'Service Name').onChangeText('New Service');
+  input(nodes, 'Duration Hours').onChangeText('8');
+  await layout(render()).onSave();
+  assert.match(layout(render()).formError, /120 minutes/);
+  select(nodes, 'Large Event Service').props.onPress();
+  nodes = render();
+  for (const label of Object.values(serviceTypes.eventRoles)) {
+    assert.ok(nodes.some((node) => node.type === 'Text' && node.props.children === label));
+  }
+  await layout(render()).onSave();
+  assert.equal(saves[0].durationMinutes, 480);
+  assert.equal(saves[0].serviceCategory, 'large_event');
+  assert.deepEqual(Array.from(saves[0].requiredEventRoles), Array.from(serviceTypes.eventPositionRoles));
+  state.length = 0;
+  nodes = render({ id: 'existing', name: 'Existing', durationMinutes: 60, serviceCategory: 'regular' });
+  assert.equal(select(nodes, 'Regular Photography Service').props.accessibilityState.checked, true);
+});
+
+test('Event booking assignments show role labels for unnamed positions and retain named snapshots', async () => {
+  const rows = {
+    bookings: [{ id: 'booking' }],
+    booking_event_assignments: [{ booking_id: 'booking', team_name: 'Event Team 1', booking_event_member_reservations: [
+      { role: 'same_day_editor', display_name: '  ' },
+      { role: 'video_assistant', display_name: 'Test Member' },
+      { role: 'photographer', display_name: null },
+    ] }],
+  };
+  const supabase = { from(table) {
+    const query = {
+      select: () => query, in: () => query, eq: () => query,
+      then: (resolve) => Promise.resolve({ data: rows[table], error: null }).then(resolve),
+    };
+    return query;
+  } };
+  const exports = {};
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/services/event-assignment.ts'), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS },
+  }).outputText, {
+    exports, require: (name) => name === '@/lib/supabase' ? { supabase } : serviceTypes,
+  });
+  const result = await exports.getBookingEventAssignments(['booking']);
+  assert.equal(result.booking.name, 'Event Team 1');
+  assert.deepEqual(Array.from(result.booking.members), [
+    'Photographer', 'Test Member · Assistant Videographer', 'Editor (Same-Day Event)',
+  ]);
+});
 
 test('Large admin catalogs read bounded pages beyond the API cap and retain complete package counts', async () => {
   const serviceRows = Array.from({ length: 1005 }, (_, i) => ({ ...serviceRow, id: `s${i}` }));

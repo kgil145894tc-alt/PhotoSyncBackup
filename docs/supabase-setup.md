@@ -22,7 +22,7 @@
 16. Run `docs/supabase-admin-notification-rpc.sql` so client booking actions can create admin notifications without reading admin profiles.
 17. Run `docs/supabase-scheduled-booking-reminders.sql` to install Manila-time reminder routines and the duplicate-prevention index. Verify with `scripts/scheduled-reminders.verify.sql` (temporary tables, no real notification inserts), then run `docs/supabase-reminder-schedule.sql` to enable the named hourly server job. The existing authenticated app RPC remains available and generates only that caller's reminders. The legacy `supabase-booking-reminders.sql` file now points to this replacement.
 18. Run `docs/supabase-mark-notification-read.sql` so users and admins can mark individual notifications or their whole inbox as read. Re-run this file on existing projects to add the bulk function; the app supports the earlier single-notification function while this is being applied.
-19. Run `docs/supabase-usernames.sql` so users can save usernames and log in with them.
+19. Run `docs/supabase-usernames.sql` for unique profile usernames, then follow the registration deployment steps below.
 20. Run `docs/supabase-push-notifications.sql` so devices can save Expo push tokens.
 21. Copy `.env.example` to `.env`.
 22. Fill in:
@@ -33,6 +33,22 @@ EXPO_PUBLIC_SUPABASE_ANON_KEY=your_anon_key
 ```
 
 23. Restart Expo after changing `.env`.
+
+## Photographer assignment
+
+Apply [the photographer assignment migration](supabase-photographer-assignments.sql) after the base booking schema. Existing confirmed bookings can receive an assignment through Admin → Booking Requests → booking details. Open **Assign Photographer** and add the studio's qualified photographers to the roster before selecting one. The roster uses the names entered by an admin.
+
+## Registration deployment
+
+Apply [the username availability SQL](supabase-signup-username-availability.sql) to the target project with the existing profiles schema and Auth trigger in place. Deploy the Edge Function before releasing the updated app:
+
+```sh
+supabase functions deploy check-signup-username --project-ref YOUR_PROJECT_REF
+```
+
+PhotoSync currently uses the project's signed `anon` JWT for the pre-signup request. The Edge Function uses Supabase's managed server credentials to call the availability lookup. It returns only a boolean for one valid username. The database grants lookup access to `service_role` and retains the existing profile RLS and case-insensitive unique index.
+
+On staging, test an existing username with different capitalization, an explicit duplicate-email response, malformed input, successful signup, and two signups with the same username from separate sessions. With email enumeration protection enabled, Supabase can return a neutral confirmation response for existing emails. Keep that protection enabled.
 
 ## Push Notifications
 

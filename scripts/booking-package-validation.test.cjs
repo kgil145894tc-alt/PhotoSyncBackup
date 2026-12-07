@@ -123,10 +123,15 @@ test('Existing availability and database conflict checks still block bookings af
   assert.equal(refused.state.notifications.length, 0);
 });
 
-test('Accepted bookings and notifications use the freshly verified package name', async () => {
+test('Accepted bookings save the selected schedule and use the freshly verified package name', async () => {
   const { api, state, draft } = setup({ confirmed: packageItem({ name: 'Updated Portrait' }) });
   assert.equal((await api.submitBookingRequest()).success, true);
   assert.equal(draft.package.name, 'Updated Portrait');
+  const bookingWrites = state.writes.filter(({ table }) => table === 'bookings');
+  assert.equal(bookingWrites.length, 1);
+  assert.equal(bookingWrites[0].values.booking_date, draft.schedule.bookingDate);
+  assert.equal(bookingWrites[0].values.start_time, draft.schedule.startTime);
+  assert.equal(bookingWrites[0].values.end_time, draft.schedule.endTime);
   assert.equal(state.history[0].metadata.packageName, 'Updated Portrait');
   assert.equal(state.notifications[0].packageName, 'Updated Portrait');
 });

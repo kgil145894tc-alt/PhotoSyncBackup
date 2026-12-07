@@ -119,7 +119,7 @@ function fixture(options = {}) {
   const jsx = (type, props, key) => ({ type, props, key });
   const { default: Screen } = loadModule('src/app/(client)/book/schedule.tsx', {
     react, 'react/jsx-runtime': { jsx, jsxs: jsx }, 'expo-router': routerApi,
-    'react-native': { Pressable: 'Pressable', Text: 'Text', View: 'View' },
+    'react-native': { Platform: { OS: state.platform ?? 'web' }, Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', View: 'View' },
     '@/components/app-alert': { showAppAlert: (...args) => state.alerts.push(args) },
     '@/components/mobile-page': { MobilePage: 'MobilePage', FlowSteps: 'FlowSteps' },
     '@/components/motion-pressable': { MotionPressable: 'Pressable' },
@@ -172,20 +172,75 @@ function fixture(options = {}) {
 }
 const initial = async options => { const f = fixture(options); f.render(); await f.settle(); return f; };
 const readKeys = f => f.state.calls.map(([kind, key]) => `${kind}:${key}`);
-const selectedId = f => f.nodes.find(node => node.type === 'Pressable' && node.props.accessibilityState?.selected &&
-  /^\d{4}-\d{2}-\d{2}-\d/.test(node.key ?? ''))?.key;
+const timeSelect = f => f.nodes.find(node => node.type === 'select' && node.props['aria-label'] === 'Preferred Time');
+const selectedId = f => timeSelect(f).props.value || undefined;
+const optionIds = f => f.nodes.filter(node => node.type === 'option' && node.props.value).map(node => node.props.value);
+const chooseTime = (f, id = optionIds(f)[0]) => {
+  assert.ok(optionIds(f).includes(id));
+  timeSelect(f).props.onChange({ currentTarget: { value: id } });
+  f.render();
+};
+
+test('Preferred Time starts blank and lists only available, valid slots for that service', async () => {
+  const curatedSlots = date => [
+    ...slotsFor(date),
+    { id: 'booked', startTime: '13:00', endTime: '14:00', status: 'booked' },
+    { id: 'unavailable', startTime: '14:00', endTime: '15:00', status: 'unavailable' },
+    { id: 'short', startTime: '15:00', endTime: '15:30', status: 'available' },
+    { id: 'extended', startTime: '08:00', endTime: '16:00', status: 'available' },
+  ];
+  const regular = await initial({ package: { id: 'portrait', serviceCategory: 'regular', durationMinutes: 60 },
+    loadSlots: ({ date }) => curatedSlots(date) });
+  assert.match(regular.text, /Select your preferred time/);
+  assert.equal(selectedId(regular), undefined);
+  assert.equal(findButton(regular, 'Continue').props.disabled, true);
+  assert.deepEqual(optionIds(regular), ['2026-10-08-9', '2026-10-08-11']);
+  chooseTime(regular, '2026-10-08-11');
+  assert.equal(selectedId(regular), '2026-10-08-11');
+  regular.state.package = { id: 'portrait-alternate', serviceCategory: 'regular', durationMinutes: 60 };
+  regular.render();
+  assert.equal(selectedId(regular), undefined);
+
+  const event = await initial({ package: { id: 'event', serviceCategory: 'large_event', durationMinutes: 480 },
+    loadSlots: ({ date }) => curatedSlots(date) });
+  assert.deepEqual(optionIds(event), ['extended']);
+  chooseTime(event);
+  await findButton(event, 'Continue').props.onPress();
+  assert.equal(event.state.schedules[0].startTime, '08:00');
+  assert.equal(event.state.schedules[0].endTime, '16:00');
+
+  const empty = await initial({ loadSlots: ({ date }) => slotsFor(date).map(slot => ({ ...slot, status: 'booked' })) });
+  assert.match(empty.text, /No available time slots for this date/);
+  assert.equal(timeSelect(empty).props.disabled, true);
+  assert.deepEqual(optionIds(empty), []);
+});
+
+test('The native Preferred Time dropdown opens one list and closes after selection', async () => {
+  const f = await initial({ platform: 'ios' });
+  const picker = () => findButton(f, 'Preferred Time');
+  assert.equal(picker().props.accessibilityState.expanded, false);
+  assert.equal(picker().props.accessibilityValue.text, 'Select your preferred time');
+  assert.equal(f.nodes.some(node => node.key === '2026-10-08-11'), false);
+  picker().props.onPress(); f.render();
+  assert.equal(picker().props.accessibilityState.expanded, true);
+  f.nodes.find(node => node.key === '2026-10-08-11').props.onPress(); f.render();
+  assert.equal(picker().props.accessibilityState.expanded, false);
+  assert.match(picker().props.accessibilityValue.text, /11:00/);
+  assert.equal(findButton(f, 'Continue').props.disabled, false);
+});
 
 test('Reads begin after commit; month navigation makes one summary read and one read for the selected date', async () => {
   const f = fixture(); f.render(false);
   assert.equal(f.state.calls.length, 0);
   assert.match(f.text, /Checking available times/);
-  assert.doesNotMatch(f.text, /No available times/);
+  assert.doesNotMatch(f.text, /No available time slots/);
   f.commit(); await f.settle();
   assert.deepEqual(readKeys(f), ['month:2026-10', 'day:2026-10-08']);
   f.state.calls.length = 0;
   findButton(f, 'Next month').props.onPress(); f.render(); await f.settle();
   assert.deepEqual(readKeys(f), ['month:2026-11', 'day:2026-11-08']);
-  assert.equal(selectedId(f), '2026-11-08-9');
+  assert.equal(selectedId(f), undefined);
+  assert.equal(optionIds(f)[0], '2026-11-08-9');
   assert.match(f.text, /November 8, 2026/);
   assert.ok(f.state.calls.every(([, , flags]) => flags.throwOnError));
 });
@@ -199,7 +254,8 @@ test('Selecting a day loads only that day and hides previous slots before effect
   f.commit(); await f.settle();
   assert.deepEqual(readKeys(f), ['day:2026-10-12']);
   next.resolve(slotsFor('2026-10-12')); await f.settle();
-  assert.equal(selectedId(f), '2026-10-12-9');
+  assert.equal(selectedId(f), undefined);
+  assert.equal(optionIds(f)[0], '2026-10-12-9');
 });
 
 test('Out-of-order date responses and obsolete failures cannot overwrite the latest date', async () => {
@@ -211,7 +267,8 @@ test('Out-of-order date responses and obsolete failures cannot overwrite the lat
     latest.resolve(slotsFor('2026-10-13')); await f.settle();
     if (failOld) old.reject(new Error('Old read failed')); else old.resolve(slotsFor('2026-10-12'));
     await f.settle();
-    assert.equal(selectedId(f), '2026-10-13-9');
+    assert.equal(selectedId(f), undefined);
+    assert.equal(optionIds(f)[0], '2026-10-13-9');
     assert.doesNotMatch(f.text, /Couldn’t check/);
   }
 });
@@ -223,12 +280,12 @@ test('Rapid month taps advance from current state and late month results cannot 
   findButton(f, 'Next month').props.onPress(); f.render(); await f.settle();
   const nextButton = findButton(f, 'Next month'); nextButton.props.onPress(); nextButton.props.onPress();
   f.render(); await f.settle();
-  assert.equal(selectedId(f), '2027-01-08-9');
+  assert.equal(optionIds(f)[0], '2027-01-08-9');
   oldMonth.resolve([{ date: '2027-01-08', hasFullDayUnavailable: true }]);
   oldSlots.resolve(slotsFor('2026-11-08')); await f.settle();
   findButton(f, 'January 8, 2027').props.onPress(); f.render(); await f.settle();
   assert.equal(f.state.alerts.length, 0);
-  assert.equal(selectedId(f), '2027-01-08-9');
+  assert.equal(optionIds(f)[0], '2027-01-08-9');
 });
 
 test('Package duration and buffer changes invalidate slots but reuse the same month summary', async () => {
@@ -240,6 +297,8 @@ test('Package duration and buffer changes invalidate slots but reuse the same mo
   assert.equal(f.state.calls[0][2].durationMinutes, 120);
   assert.equal(f.state.calls[0][2].bufferMinutes, 30);
   next.resolve(slotsFor('2026-10-08', 120)); await f.settle();
+  assert.equal(findButton(f, 'Continue').props.disabled, true);
+  chooseTime(f);
   assert.equal(findButton(f, 'Continue').props.disabled, false);
 });
 
@@ -249,7 +308,7 @@ test('Read errors show retry controls rather than an empty calendar, and retry r
     assert.match(f.text, kind === 'month' ? /Couldn’t load the calendar/ : /Couldn’t check availability/);
     if (kind === 'day') {
       assert.equal(findButton(f, 'Continue').props.disabled, true);
-      assert.doesNotMatch(f.text, /No available times/);
+      assert.doesNotMatch(f.text, /No available time slots/);
     }
     f.state.calls.length = 0;
     f.state.loadMonth = () => []; f.state.loadSlots = ({date}) => slotsFor(date);
@@ -275,6 +334,7 @@ test('Focus replay shares unfinished reads, while leaving or unmounting discards
 
 test('Continue always performs a fresh read, rejects a taken slot and updates the visible alternatives', async () => {
   const f = await initial();
+  chooseTime(f);
   f.state.loadSlots = ({date}) => slotsFor(date).slice(1);
   await findButton(f, 'Continue').props.onPress(); await f.settle();
   const reads = f.state.calls.filter(([kind]) => kind === 'day');
@@ -284,11 +344,13 @@ test('Continue always performs a fresh read, rejects a taken slot and updates th
   assert.equal(f.state.schedules.length, 0);
   assert.equal(f.state.navigation.length, 0);
   assert.equal(f.state.alerts[0][0], 'Slot already taken');
-  assert.equal(selectedId(f), '2026-10-08-11');
+  assert.equal(selectedId(f), undefined);
+  assert.deepEqual(optionIds(f), ['2026-10-08-11']);
 });
 
 test('A fresh confirmation bypasses a pending background read; its result cannot be replaced by that older read', async () => {
   const background = deferred(), confirmation = deferred(); const f = await initial();
+  chooseTime(f);
   let reads = 0;
   f.state.loadSlots = () => ++reads === 1 ? background.promise : confirmation.promise;
   f.blur(); f.focus(); await f.settle();
@@ -296,14 +358,15 @@ test('A fresh confirmation bypasses a pending background read; its result cannot
   assert.equal(reads, 2);
   confirmation.resolve(slotsFor('2026-10-08').slice(1)); await action; await f.settle();
   background.resolve(slotsFor('2026-10-08')); await f.settle();
-  assert.equal(selectedId(f), '2026-10-08-11');
+  assert.equal(selectedId(f), undefined);
+  assert.deepEqual(optionIds(f), ['2026-10-08-11']);
   assert.equal(f.state.schedules.length, 0);
 });
 
 test('Double taps share one confirmation, selection controls are locked, and the saved schedule matches the chosen date and slot', async () => {
   const check = deferred(); const f = await initial();
   findButton(f, 'October 12, 2026').props.onPress(); f.render(); await f.settle();
-  f.nodes.find(node => node.key === '2026-10-12-11').props.onPress(); f.render();
+  chooseTime(f, '2026-10-12-11');
   const retainedNext = findButton(f, 'Next month'), retainedDay = findButton(f, 'October 13, 2026');
   f.state.loadSlots = () => check.promise;
   const submit = findButton(f, 'Continue'); const first = submit.props.onPress();
@@ -321,13 +384,14 @@ test('Double taps share one confirmation, selection controls are locked, and the
 
 test('A retained Continue handler cannot check or save an old date or slot after a newer selection', async () => {
   for (const chooseDate of [false, true]) {
-    const f = await initial(); const retained = findButton(f, 'Continue');
+    const f = await initial(); chooseTime(f); const retained = findButton(f, 'Continue');
     f.state.calls.length = 0;
     if (chooseDate) findButton(f, 'October 12, 2026').props.onPress();
-    else f.nodes.find(node => node.key === '2026-10-08-11').props.onPress();
+    else chooseTime(f, '2026-10-08-11');
     await retained.props.onPress();
     assert.equal(f.state.calls.length + f.state.schedules.length + f.state.navigation.length, 0);
     f.render(); await f.settle();
+    if (chooseDate) chooseTime(f);
     await findButton(f, 'Continue').props.onPress(); await f.settle();
     assert.equal(f.state.schedules[0].bookingDate, chooseDate ? '2026-10-12' : '2026-10-08');
     assert.equal(f.state.schedules[0].startTime, chooseDate ? '09:00:00' : '11:00:00');
@@ -335,7 +399,7 @@ test('A retained Continue handler cannot check or save an old date or slot after
 });
 
 test('Confirmation failures unlock controls without navigating; retry can recover', async () => {
-  const f = await initial(); f.state.loadSlots = async () => { throw new Error('Offline'); };
+  const f = await initial(); chooseTime(f); f.state.loadSlots = async () => { throw new Error('Offline'); };
   await findButton(f, 'Continue').props.onPress(); await f.settle();
   assert.equal(f.state.alerts[0][0], 'Availability not checked');
   assert.equal(f.state.navigation.length, 0);
@@ -348,7 +412,7 @@ test('Confirmation failures unlock controls without navigating; retry can recove
 
 test('Navigating away during confirmation prevents draft writes, navigation and alerts after completion', async () => {
   for (const returnBeforeFinish of [false, true]) {
-    const check = deferred(); const f = await initial(); f.state.loadSlots = () => check.promise;
+    const check = deferred(); const f = await initial(); chooseTime(f); f.state.loadSlots = () => check.promise;
     const action = findButton(f, 'Continue').props.onPress(); await f.settle();
     f.blur();
     if (returnBeforeFinish) { f.focus(); await f.settle(); } else f.unmount();
@@ -362,6 +426,7 @@ test('Rescheduling keeps the server mutation and its rejection handling after th
   for (const success of [false, true]) {
     const f = await initial({ params: { bookingId: 'booking-1', mode: 'reschedule' },
       save: () => ({ success, message: 'The booking changed.' }) });
+    chooseTime(f);
     await findButton(f, 'Save Schedule').props.onPress(); await f.settle();
     assert.equal(f.state.saves.length, 1);
     assert.equal(f.state.saves[0][0], 'booking-1');
@@ -375,6 +440,7 @@ test('Rescheduling keeps the server mutation and its rejection handling after th
 
 test('Leaving during the reschedule mutation prevents completion UI after unmount', async () => {
   const save = deferred(); const f = await initial({ params: { bookingId: 'booking-1', mode: 'reschedule' }, save: () => save.promise });
+  chooseTime(f);
   const action = findButton(f, 'Save Schedule').props.onPress(); await f.settle();
   assert.equal(f.state.saves.length, 1);
   f.unmount(); save.resolve({ success: true }); await action;
@@ -382,17 +448,18 @@ test('Leaving during the reschedule mutation prevents completion UI after unmoun
 });
 
 test('The studio date advances across midnight without refreshing unchanged keys every clock tick', async () => {
-  const f = await initial(); f.state.calls.length = 0;
+  const f = await initial(); chooseTime(f); f.state.calls.length = 0;
   f.state.now = '2026-10-07T02:00:30Z'; f.render(); await f.settle();
   assert.equal(f.state.calls.length, 0);
   f.state.now = '2026-10-07T16:00:00Z'; f.render(); await f.settle();
-  assert.equal(selectedId(f), '2026-10-09-9');
+  assert.equal(selectedId(f), undefined);
+  assert.equal(optionIds(f)[0], '2026-10-09-9');
   assert.deepEqual(readKeys(f), ['day:2026-10-09']);
   assert.equal(findButton(f, 'October 8, 2026').props.disabled, true);
 });
 
 test('Crossing midnight during confirmation cannot save a date that no longer meets minimum notice', async () => {
-  const check = deferred(); const f = await initial(); f.state.loadSlots = () => check.promise;
+  const check = deferred(); const f = await initial(); chooseTime(f); f.state.loadSlots = () => check.promise;
   const action = findButton(f, 'Continue').props.onPress(); await f.settle();
   f.state.now = '2026-10-07T16:00:00Z'; check.resolve(slotsFor('2026-10-08'));
   await action; await f.settle();
@@ -404,8 +471,8 @@ test('Minimum notice and month boundaries stay consistent, including short month
   const f = await initial({ now: '2026-01-30T02:00:00Z' });
   assert.equal(findButton(f, 'Previous month').props.disabled, true);
   findButton(f, 'Next month').props.onPress(); f.render(); await f.settle();
-  assert.equal(selectedId(f), '2026-02-28-9');
+  assert.equal(optionIds(f)[0], '2026-02-28-9');
   const notice = await initial({ package: { durationMinutes: 60, bufferMinutes: 0, minimumNoticeDays: 3 } });
-  assert.equal(selectedId(notice), '2026-10-10-9');
+  assert.equal(optionIds(notice)[0], '2026-10-10-9');
   assert.equal(findButton(notice, 'October 9, 2026').props.disabled, true);
 });

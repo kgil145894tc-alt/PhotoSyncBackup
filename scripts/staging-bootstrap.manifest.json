@@ -8,6 +8,8 @@
     "docs/supabase-service-images.sql",
     "docs/supabase-profile-images.sql",
     "docs/supabase-booking-conflicts.sql",
+    "docs/supabase-photographer-assignments.sql",
+    "docs/supabase-photographer-round-robin.sql",
     "docs/supabase-calendar-date-guards.sql",
     "docs/supabase-calendar-summaries.sql",
     "docs/supabase-booking-expiration.sql",
@@ -16,13 +18,17 @@
     "docs/supabase-scheduled-booking-reminders.sql",
     "docs/supabase-mark-notification-read.sql",
     "docs/supabase-usernames.sql",
+    "docs/supabase-signup-username-availability.sql",
     "docs/supabase-push-notifications.sql",
     "docs/supabase-booking-pagination.sql",
     "docs/supabase-messaging.sql",
     "scripts/staging-bootstrap.access.sql",
     "scripts/staging-bootstrap.extensions.sql",
     "docs/supabase-staging-indexes.sql",
-    "docs/supabase-security-hardening.sql"
+    "docs/supabase-security-hardening.sql",
+    "docs/supabase-service-categories.sql",
+    "docs/supabase-booking-page-service-category.sql",
+    "docs/supabase-single-event-team.sql"
   ],
   "excluded": {
     "docs/supabase-catalog-legacy-deletions.sql": "Historical recovery must never be included in a fresh bootstrap",

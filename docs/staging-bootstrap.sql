@@ -797,10 +797,338 @@ $$;
 revoke all on function public.get_active_booking_slots(date, uuid) from public;
 grant execute on function public.get_active_booking_slots(date, uuid) to authenticated;
 
+-- docs/supabase-photographer-assignments.sql
+create extension if not exists btree_gist;
+
+create table if not exists public.photographers (
+  id uuid primary key default gen_random_uuid(),
+  display_name text not null check (char_length(btrim(display_name)) between 1 and 100),
+  is_active boolean not null default true
+);
+create unique index if not exists photographers_display_name_key
+  on public.photographers (lower(btrim(display_name)));
+
+create table if not exists public.booking_photographer_assignments (
+  booking_id uuid primary key references public.bookings(id) on delete cascade,
+  photographer_id uuid not null references public.photographers(id),
+  photographer_name text not null,
+  reserved_during tsrange,
+  released_at timestamptz,
+  constraint photographer_assignment_no_overlap exclude using gist
+    (photographer_id with =, reserved_during with &&)
+    where (reserved_during is not null)
+);
+
+alter table public.photographers enable row level security;
+alter table public.booking_photographer_assignments enable row level security;
+revoke all on public.photographers, public.booking_photographer_assignments from public, anon, authenticated;
+grant select on public.photographers to authenticated;
+grant insert (display_name) on public.photographers to authenticated;
+grant select (booking_id, photographer_name) on public.booking_photographer_assignments to authenticated;
+
+drop policy if exists photographer_roster_admin_read on public.photographers;
+create policy photographer_roster_admin_read on public.photographers
+  for select to authenticated using (public.is_admin());
+drop policy if exists photographer_roster_admin_add on public.photographers;
+create policy photographer_roster_admin_add on public.photographers
+  for insert to authenticated with check (public.is_admin());
+
+drop policy if exists photographer_assignment_booking_read on public.booking_photographer_assignments;
+create policy photographer_assignment_booking_read on public.booking_photographer_assignments
+  for select to authenticated using (
+    released_at is null and exists (
+      select 1 from public.bookings b where b.id = booking_id
+        and (b.client_id = (select auth.uid()) or public.is_admin())
+    )
+  );
+
+create or replace function public.get_booking_photographer_options(p_booking_id uuid)
+returns table (id uuid, display_name text, available boolean, assigned boolean)
+language plpgsql stable security definer set search_path = pg_catalog
+as $$
+declare b public.bookings%rowtype;
+begin
+  if not public.is_admin() then raise exception 'Admin access required' using errcode = '42501'; end if;
+  select * into b from public.bookings where bookings.id = p_booking_id;
+  if not found or b.status <> 'confirmed' or b.start_time >= b.end_time then
+    raise exception 'Booking is not assignable' using errcode = '22023';
+  end if;
+
+  return query select p.id, p.display_name,
+    p.is_active and not exists (
+      select 1 from public.booking_photographer_assignments a where a.photographer_id = p.id
+        and a.booking_id <> b.id
+        and a.reserved_during && tsrange(b.booking_date + b.start_time, b.booking_date + b.end_time, '[)')
+    ),
+    coalesce(current_assignment.photographer_id = p.id, false)
+  from public.photographers p
+  left join public.booking_photographer_assignments current_assignment
+    on current_assignment.booking_id = b.id and current_assignment.released_at is null
+  where p.is_active or current_assignment.photographer_id = p.id
+  order by lower(p.display_name), p.id;
+end;
+$$;
+
+create or replace function public.assign_booking_photographer(p_booking_id uuid, p_photographer_id uuid)
+returns void language plpgsql security definer set search_path = pg_catalog
+as $$
+declare b public.bookings%rowtype;
+declare photographer_name text;
+begin
+  if not public.is_admin() then raise exception 'Admin access required' using errcode = '42501'; end if;
+
+  select * into b from public.bookings where id = p_booking_id for update;
+  if not found or b.status <> 'confirmed' or b.start_time >= b.end_time then
+    raise exception 'Booking is not assignable' using errcode = '22023';
+  end if;
+
+  select display_name into photographer_name from public.photographers
+    where id = p_photographer_id and is_active for share;
+  if not found then raise exception 'Photographer is not available' using errcode = '22023'; end if;
+
+  insert into public.booking_photographer_assignments
+    (booking_id, photographer_id, photographer_name, reserved_during, released_at)
+  values (b.id, p_photographer_id, photographer_name,
+    tsrange(b.booking_date + b.start_time, b.booking_date + b.end_time, '[)'), null)
+  on conflict (booking_id) do update set photographer_id = excluded.photographer_id,
+    photographer_name = excluded.photographer_name, reserved_during = excluded.reserved_during, released_at = null;
+end;
+$$;
+
+create or replace function public.release_booking_photographer()
+returns trigger language plpgsql security definer set search_path = pg_catalog
+as $$
+begin
+  if old.status = 'confirmed' and (new.status <> 'confirmed' or
+    (new.booking_date, new.start_time, new.end_time) is distinct from
+      (old.booking_date, old.start_time, old.end_time)) then
+    update public.booking_photographer_assignments
+      set reserved_during = null,
+        released_at = case when new.status = 'completed' then null else now() end
+      where booking_id = new.id and released_at is null;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists release_booking_photographer on public.bookings;
+create trigger release_booking_photographer after update of status, booking_date, start_time, end_time
+  on public.bookings for each row execute function public.release_booking_photographer();
+
+revoke all on function public.get_booking_photographer_options(uuid), public.assign_booking_photographer(uuid, uuid),
+  public.release_booking_photographer() from public, anon, authenticated;
+grant execute on function public.get_booking_photographer_options(uuid), public.assign_booking_photographer(uuid, uuid) to authenticated;
+
+-- docs/supabase-photographer-round-robin.sql
+alter table public.booking_photographer_assignments
+  add column if not exists assignment_type text not null default 'manual'
+  check (assignment_type in ('automatic', 'manual'));
+grant select (assignment_type) on public.booking_photographer_assignments to authenticated;
+
+create schema if not exists photographer_assignment_internal;
+revoke all on schema photographer_assignment_internal from public, anon, authenticated, service_role;
+
+create table if not exists photographer_assignment_internal.rotation (
+  singleton boolean primary key default true check (singleton),
+  last_photographer_id uuid
+);
+alter table photographer_assignment_internal.rotation enable row level security;
+insert into photographer_assignment_internal.rotation (singleton) values (true)
+on conflict (singleton) do nothing;
+
+-- The caller holds the booking row lock. Automatic writers also serialize on the rotation row.
+create or replace function photographer_assignment_internal.assign_next(
+  booking public.bookings, admin_id uuid, backfill boolean
+)
+returns boolean language plpgsql security definer set search_path = pg_catalog
+as $$
+declare last_id uuid;
+declare candidate record;
+declare requested_range tsrange;
+declare notice text;
+begin
+  if booking.status <> 'confirmed' or booking.booking_date is null
+    or booking.start_time is null or booking.end_time is null
+    or booking.start_time >= booking.end_time then
+    return false;
+  end if;
+
+  if exists (select 1 from public.booking_photographer_assignments a
+    where a.booking_id = booking.id and (backfill or a.released_at is null)) then
+    return false;
+  end if;
+
+  select last_photographer_id into strict last_id
+    from photographer_assignment_internal.rotation where singleton for update;
+  requested_range := tsrange(booking.booking_date + booking.start_time,
+    booking.booking_date + booking.end_time, '[)');
+
+  for candidate in
+    select p.id from public.photographers p
+    where p.is_active and not exists (
+      select 1 from public.booking_photographer_assignments a
+      where a.photographer_id = p.id and a.booking_id <> booking.id
+        and a.reserved_during && requested_range
+    )
+    order by (last_id is not null and p.id <= last_id), p.id
+  loop
+    begin
+      -- The same save path validates active staff and protects the full reservation for both writers.
+      if not photographer_assignment_internal.save_assignment(booking, candidate.id, 'automatic') then
+        continue;
+      end if;
+    exception when exclusion_violation then
+      -- A concurrent manual assignment may have reserved this photographer after the scan.
+      continue;
+    end;
+
+    update photographer_assignment_internal.rotation
+      set last_photographer_id = candidate.id where singleton;
+    if backfill and admin_id is not null then
+      notice := case when upper(requested_range) <= timezone('Asia/Manila', now())
+        then 'A photographer assignment was recorded for a past booking.'
+        else 'A photographer was automatically assigned to an existing confirmed booking.' end;
+      insert into public.notifications (user_id, booking_id, title, message)
+      values (admin_id, booking.id, 'New booking assignment recorded', notice);
+    end if;
+    return true;
+  end loop;
+
+  if not backfill and admin_id is not null then
+    insert into public.notifications (user_id, booking_id, title, message)
+    values (admin_id, booking.id, 'New booking needs a photographer',
+      'No photographer was available. The booking is confirmed and awaiting assignment.');
+  end if;
+  return false;
+end;
+$$;
+
+create or replace function photographer_assignment_internal.save_assignment(
+  booking public.bookings, selected_id uuid, source text
+)
+returns boolean language plpgsql security definer set search_path = pg_catalog
+as $$
+declare selected_name text;
+declare had_assignment boolean;
+declare appointment_end timestamp;
+declare notice text;
+begin
+  select p.display_name into selected_name from public.photographers p
+    where p.id = selected_id and p.is_active for share;
+  if not found then return false; end if;
+
+  if exists (select 1 from public.booking_photographer_assignments a
+    where a.booking_id = booking.id and a.photographer_id = selected_id and a.released_at is null) then
+    return true;
+  end if;
+
+  select exists (select 1 from public.booking_photographer_assignments a
+    where a.booking_id = booking.id and a.released_at is null) into had_assignment;
+  appointment_end := booking.booking_date + booking.end_time;
+
+  insert into public.booking_photographer_assignments
+    (booking_id, photographer_id, photographer_name, reserved_during, released_at, assignment_type)
+  values (booking.id, selected_id, selected_name,
+    tsrange(booking.booking_date + booking.start_time, appointment_end, '[)'), null, source)
+  on conflict (booking_id) do update set photographer_id = excluded.photographer_id,
+    photographer_name = excluded.photographer_name, reserved_during = excluded.reserved_during,
+    released_at = null, assignment_type = excluded.assignment_type;
+
+  notice := case
+    when appointment_end <= timezone('Asia/Manila', now()) then
+      format('%s is now recorded as the photographer for your past booking.', selected_name)
+    when had_assignment then format('Your booking photographer has been changed to %s.', selected_name)
+    else format('%s has been assigned to your booking.', selected_name)
+  end;
+  insert into public.notifications (user_id, booking_id, title, message)
+  values (booking.client_id, booking.id,
+    case when had_assignment then 'Photographer changed' else 'Photographer assigned' end, notice);
+  return true;
+end;
+$$;
+
+create or replace function public.assign_booking_photographer(p_booking_id uuid, p_photographer_id uuid)
+returns void language plpgsql security definer set search_path = pg_catalog
+as $$
+declare booking public.bookings%rowtype;
+begin
+  if not coalesce(public.is_admin(), false) then
+    raise exception 'Admin access required' using errcode = '42501';
+  end if;
+  select * into booking from public.bookings where id = p_booking_id for update;
+  if not found or booking.status <> 'confirmed' or booking.booking_date is null
+    or booking.start_time is null or booking.end_time is null or booking.start_time >= booking.end_time then
+    raise exception 'Booking is not assignable' using errcode = '22023';
+  end if;
+  if not photographer_assignment_internal.save_assignment(booking, p_photographer_id, 'manual') then
+    raise exception 'Photographer is not available' using errcode = '22023';
+  end if;
+end;
+$$;
+
+create or replace function photographer_assignment_internal.on_confirmation()
+returns trigger language plpgsql security definer set search_path = pg_catalog
+as $$
+begin
+  if coalesce(public.is_admin(), false) then
+    perform photographer_assignment_internal.assign_next(new, auth.uid(), false);
+  end if;
+  return new;
+end;
+$$;
+
+-- Runs only from the database owner. Lock eligible bookings before taking the shared rotation lock.
+create or replace function photographer_assignment_internal.backfill_confirmed()
+returns table (processed integer, assigned integer)
+language plpgsql security definer set search_path = pg_catalog
+as $$
+declare candidate record;
+declare admin_id uuid;
+begin
+  processed := 0;
+  assigned := 0;
+  for candidate in
+    with eligible as materialized (
+      select b as booking, h.changed_by as confirming_admin,
+        coalesce(h.created_at, b.created_at) as confirmation_time, b.id
+      from public.bookings b
+      left join lateral (
+        select history.created_at, history.changed_by from public.booking_status_history history
+        where history.booking_id = b.id and history.status = 'confirmed'
+        order by history.created_at desc, history.id desc limit 1
+      ) h on true
+      where b.status = 'confirmed' and not exists (
+        select 1 from public.booking_photographer_assignments a where a.booking_id = b.id
+      )
+      order by coalesce(h.created_at, b.created_at), b.id
+      for update of b skip locked
+    )
+    select * from eligible order by confirmation_time, id
+  loop
+    admin_id := candidate.confirming_admin;
+    if admin_id is null or not coalesce(public.is_admin(admin_id), false) then
+      select p.id into admin_id from public.profiles p where p.role = 'admin' order by p.id limit 1;
+    end if;
+    processed := processed + 1;
+    if photographer_assignment_internal.assign_next(candidate.booking, admin_id, true) then
+      assigned := assigned + 1;
+    end if;
+  end loop;
+  return next;
+end;
+$$;
+
+revoke all on all tables in schema photographer_assignment_internal from public, anon, authenticated, service_role;
+revoke all on all functions in schema photographer_assignment_internal from public, anon, authenticated, service_role;
+
+drop trigger if exists assign_photographer_on_confirmation on public.bookings;
+create trigger assign_photographer_on_confirmation after update of status on public.bookings
+  for each row when (old.status = 'pending' and new.status = 'confirmed')
+  execute function photographer_assignment_internal.on_confirmation();
+
 -- docs/supabase-calendar-date-guards.sql
 -- Apply after supabase-calendar.sql, on existing and new projects.
 -- Preserves historical rows. Uses the same studio timezone as calendar-date-guards.ts.
-
 create or replace function public.guard_calendar_slot_date()
 returns trigger
 language plpgsql
@@ -1120,6 +1448,33 @@ $$;
 -- Username is profile display data, never a public email-directory endpoint.
 revoke all on function public.get_email_for_username(text) from public, anon, authenticated;
 
+-- docs/supabase-signup-username-availability.sql
+-- Expose only availability for valid signup usernames. The unique index on
+-- lower(username) still makes the profile write atomic under concurrent signups.
+create or replace function public.is_signup_username_available(p_username text)
+returns boolean
+language sql
+stable
+security definer
+set search_path = pg_catalog
+as $$
+  with requested as (select lower(btrim(p_username)) as username)
+  select case
+    when username ~ '^[a-z0-9._]{3,30}$' then not exists (
+      select 1
+      from public.profiles as profile
+      where profile.username is not null
+        and profile.username <> ''
+        and lower(profile.username) = requested.username
+    )
+    else null
+  end
+  from requested;
+$$;
+
+revoke all on function public.is_signup_username_available(text) from public, anon, authenticated;
+grant execute on function public.is_signup_username_available(text) to service_role;
+
 -- docs/supabase-push-notifications.sql
 create table if not exists public.push_tokens (
   id uuid primary key default gen_random_uuid(),
@@ -1249,7 +1604,6 @@ grant execute on function public.get_active_push_tokens_for_user(uuid) to servic
 -- docs/supabase-booking-pagination.sql
 -- Bounded booking reads, exact counts, and a small dashboard payload.
 -- SECURITY INVOKER preserves existing row-level security on every table.
-
 create index if not exists bookings_created_page_idx on public.bookings(created_at desc, id desc);
 create index if not exists bookings_client_page_idx on public.bookings(client_id, created_at desc, id desc);
 create index if not exists bookings_status_page_idx on public.bookings(status, created_at desc, id desc);
@@ -1349,7 +1703,6 @@ grant execute on function public.get_booking_page(text,text,text,text,uuid,boole
 -- Additive messaging migration. Apply to staging first; no booking policies change.
 -- Requires profiles/bookings and docs/supabase-push-notifications.sql.
 -- Every flag is OFF and the pilot allowlist is empty on first installation.
-
 create table if not exists public.messaging_config (
   id boolean primary key default true check (id),
   enabled boolean not null default false,
@@ -1865,7 +2218,6 @@ grant execute on function public.get_my_messaging_capability(),public.messaging_
 grant execute on function public.enroll_messaging_admin(uuid),public.remove_messaging_admin(uuid),
   public.claim_messaging_push_jobs(integer),public.get_messaging_push_context(uuid,uuid),
   public.checkpoint_messaging_push_job(uuid,uuid,jsonb),public.finish_messaging_push_job(uuid,uuid,text,text) to service_role;
-
 -- Staging/pilot setup (execute separately as a trusted operator):
 -- insert into messaging_allowlist(user_id) values('<client>'),('<admin>');
 -- select enroll_messaging_admin('<admin>');
@@ -1879,7 +2231,6 @@ grant execute on function public.enroll_messaging_admin(uuid),public.remove_mess
 -- Explicit app access for new Supabase projects with deny-by-default grants.
 -- Run only after the full staging manifest. RLS remains the authorization layer.
 -- Do not grant ALL TABLES: messaging config/queues must stay inaccessible to clients.
-
 grant usage on schema public to anon, authenticated, service_role;
 grant select on public.services, public.packages to anon;
 grant select, insert, update on public.profiles, public.services, public.packages,
@@ -1915,7 +2266,6 @@ alter extension btree_gist set schema extensions;
 -- privileges, feature flags, worker configuration, or stored rows are changed.
 -- These ordinary indexes are intended for the newly created staging database;
 -- plan index creation separately before applying to a large production table.
-
 create index if not exists audit_logs_actor_id_idx
   on public.audit_logs(actor_id);
 
@@ -1942,7 +2292,6 @@ create index if not exists notifications_booking_id_idx
 
 -- docs/supabase-security-hardening.sql
 -- Apply after the schema and feature SQL. Safe to repeat; no historical data is rewritten.
-
 -- Email/Google are now the supported sign-in methods. Username is display data.
 revoke all on function public.get_email_for_username(text) from public,anon,authenticated;
 
@@ -2122,5 +2471,441 @@ update storage.buckets set
   file_size_limit=least(coalesce(file_size_limit,8388608),8388608),
   allowed_mime_types=array['image/jpeg','image/png','image/webp','image/avif','image/heic','image/heif']
 where id in ('profile-images','service-images');
+
+-- docs/supabase-service-categories.sql
+alter table public.services
+  add column if not exists service_category text,
+  add column if not exists required_event_roles text[] not null default '{}';
+alter table public.services add constraint services_category_configuration check (
+  case when service_category is null then cardinality(required_event_roles) = 0
+  else (
+    service_category in ('regular', 'large_event') and duration_minutes is not null and duration_minutes > 0
+    and (
+      (service_category = 'regular' and duration_minutes <= 120 and cardinality(required_event_roles) = 0)
+      or (service_category = 'large_event' and duration_minutes < 1440 and cardinality(required_event_roles) > 0
+        and required_event_roles <@ array['photographer', 'videographer', 'assistant_photographer', 'video_assistant', 'same_day_editor'])
+    )
+  ) end
+);
+
+create or replace function photographer_assignment_internal.require_service_category()
+returns trigger language plpgsql set search_path = pg_catalog
+as $$
+begin
+  if new.service_category is null then
+    raise exception 'Select a service category' using errcode = '23514';
+  end if;
+  return new;
+end;
+$$;
+
+-- Existing rows may still be archived without changing their configuration.
+create trigger require_service_category before insert or update of service_category on public.services
+  for each row execute function photographer_assignment_internal.require_service_category();
+
+alter table public.bookings
+  add column if not exists service_category text,
+  add column if not exists service_duration_minutes integer,
+  add column if not exists required_event_roles text[] not null default '{}';
+
+create or replace function photographer_assignment_internal.validate_booking_service()
+returns trigger language plpgsql security definer set search_path = pg_catalog
+as $$
+declare service public.services%rowtype;
+declare duration interval;
+begin
+  if tg_op = 'INSERT' then
+    select s.* into service from public.services s where s.id = new.service_id;
+    new.service_category := service.service_category;
+    new.service_duration_minutes := service.duration_minutes;
+    new.required_event_roles := coalesce(service.required_event_roles, '{}');
+  else
+    if new.service_id is distinct from old.service_id and old.service_category is not null then
+      raise exception 'Service cannot be changed for this booking' using errcode = '23514';
+    end if;
+    new.service_category := old.service_category;
+    new.service_duration_minutes := old.service_duration_minutes;
+    new.required_event_roles := old.required_event_roles;
+  end if;
+
+  if new.service_category is not null and (tg_op = 'INSERT' or new.status in ('pending', 'confirmed')) then
+    duration := new.end_time - new.start_time;
+    if duration < make_interval(mins => new.service_duration_minutes)
+      or (new.service_category = 'regular' and duration > interval '2 hours') then
+      raise exception 'Booking times do not meet the service duration requirements' using errcode = '23514';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+create trigger validate_booking_service before insert or update on public.bookings
+  for each row execute function photographer_assignment_internal.validate_booking_service();
+
+create table public.event_personnel (
+  id uuid primary key default gen_random_uuid(),
+  display_name text not null check (char_length(btrim(display_name)) between 1 and 100),
+  is_active boolean not null default true
+);
+create unique index event_personnel_name_key on public.event_personnel (lower(btrim(display_name)));
+
+create table public.event_teams (
+  id uuid primary key default gen_random_uuid(),
+  name text not null check (char_length(btrim(name)) between 1 and 100),
+  is_active boolean not null default true
+);
+create unique index event_teams_name_key on public.event_teams (lower(btrim(name)));
+
+create table public.event_team_members (
+  team_id uuid not null references public.event_teams(id),
+  person_id uuid not null references public.event_personnel(id),
+  role text not null check (role in ('photographer', 'videographer', 'assistant_photographer', 'video_assistant', 'same_day_editor')),
+  primary key (team_id, person_id)
+);
+
+create table public.booking_event_assignments (
+  booking_id uuid primary key references public.bookings(id) on delete cascade,
+  team_id uuid not null references public.event_teams(id),
+  team_name text not null,
+  released_at timestamptz
+);
+
+create table public.booking_event_member_reservations (
+  booking_id uuid not null references public.booking_event_assignments(booking_id) on delete cascade,
+  person_id uuid not null references public.event_personnel(id),
+  display_name text not null,
+  role text not null,
+  reserved_during tsrange,
+  primary key (booking_id, person_id),
+  constraint event_member_no_overlap exclude using gist (person_id with =, reserved_during with &&)
+    where (reserved_during is not null)
+);
+
+alter table public.event_personnel enable row level security;
+alter table public.event_teams enable row level security;
+alter table public.event_team_members enable row level security;
+alter table public.booking_event_assignments enable row level security;
+alter table public.booking_event_member_reservations enable row level security;
+revoke all on public.event_personnel, public.event_teams, public.event_team_members,
+  public.booking_event_assignments, public.booking_event_member_reservations from public, anon, authenticated;
+grant select, insert, update on public.event_personnel, public.event_teams to authenticated;
+grant select, insert, update, delete on public.event_team_members to authenticated;
+grant select (booking_id, team_name) on public.booking_event_assignments to authenticated;
+grant select (booking_id, display_name, role) on public.booking_event_member_reservations to authenticated;
+
+create policy event_personnel_admin on public.event_personnel for all to authenticated
+  using (public.is_admin()) with check (public.is_admin());
+create policy event_teams_admin on public.event_teams for all to authenticated
+  using (public.is_admin()) with check (public.is_admin());
+create policy event_team_members_admin on public.event_team_members for all to authenticated
+  using (public.is_admin()) with check (public.is_admin());
+create policy event_assignment_read on public.booking_event_assignments for select to authenticated using (
+  released_at is null and exists (
+    select 1 from public.bookings b where b.id = booking_id and (b.client_id = (select auth.uid()) or public.is_admin())
+  )
+);
+create policy event_members_read on public.booking_event_member_reservations for select to authenticated using (
+  exists (select 1 from public.booking_event_assignments a where a.booking_id = booking_event_member_reservations.booking_id)
+);
+
+create or replace function photographer_assignment_internal.save_event_team(
+  booking public.bookings, selected_team uuid
+) returns boolean language plpgsql security definer set search_path = pg_catalog
+as $$
+declare team public.event_teams%rowtype;
+declare lineup jsonb;
+declare available boolean;
+declare requested tsrange;
+begin
+  select * into team from public.event_teams t where t.id = selected_team and t.is_active for share;
+  if not found then return false; end if;
+  requested := tsrange(booking.booking_date + booking.start_time, booking.booking_date + booking.end_time, '[)');
+
+  select jsonb_agg(jsonb_build_object('person_id', p.id, 'display_name', p.display_name, 'role', m.role) order by p.id),
+    coalesce(bool_and(p.is_active and not exists (
+      select 1 from public.booking_event_member_reservations r
+      where r.person_id = p.id and r.booking_id <> booking.id and r.reserved_during && requested
+    )), false) and booking.required_event_roles <@ array_agg(m.role)
+  into lineup, available
+  from public.event_team_members m join public.event_personnel p on p.id = m.person_id where m.team_id = team.id;
+  if not coalesce(available, false) then return false; end if;
+
+  if exists (
+    select 1 from public.booking_event_assignments a where a.booking_id = booking.id
+      and a.team_id = team.id and a.released_at is null and a.team_name = team.name
+      and lineup = (select jsonb_agg(jsonb_build_object('person_id', r.person_id, 'display_name', r.display_name,
+        'role', r.role) order by r.person_id) from public.booking_event_member_reservations r where r.booking_id = booking.id)
+  ) then return true; end if;
+
+  insert into public.booking_event_assignments (booking_id, team_id, team_name)
+    values (booking.id, team.id, team.name)
+    on conflict (booking_id) do update set team_id = excluded.team_id, team_name = excluded.team_name, released_at = null;
+  delete from public.booking_event_member_reservations where booking_id = booking.id;
+  insert into public.booking_event_member_reservations (booking_id, person_id, display_name, role, reserved_during)
+    select booking.id, m.person_id, m.display_name, m.role, requested
+    from jsonb_to_recordset(lineup) as m(person_id uuid, display_name text, role text);
+  insert into public.notifications (user_id, booking_id, title, message)
+    values (booking.client_id, booking.id, 'Event team updated', format('%s is assigned to your booking.', team.name));
+  return true;
+end;
+$$;
+
+create or replace function public.assign_booking_event_team(p_booking_id uuid, p_team_id uuid)
+returns void language plpgsql security definer set search_path = pg_catalog
+as $$
+declare booking public.bookings%rowtype;
+begin
+  if not coalesce(public.is_admin(), false) then raise exception 'Admin access required' using errcode = '42501'; end if;
+  select * into booking from public.bookings where id = p_booking_id for update;
+  if not found or booking.status <> 'confirmed' or booking.service_category is distinct from 'large_event' then
+    raise exception 'Booking is not eligible for a team' using errcode = '22023';
+  end if;
+  if not photographer_assignment_internal.save_event_team(booking, p_team_id) then
+    raise exception 'Team is unavailable or missing required roles' using errcode = '22023';
+  end if;
+end;
+$$;
+
+create or replace function photographer_assignment_internal.on_confirmation()
+returns trigger language plpgsql security definer set search_path = pg_catalog
+as $$
+declare team record;
+begin
+  if not coalesce(public.is_admin(), false) then return new; end if;
+  if new.service_category is distinct from 'large_event' then
+    perform photographer_assignment_internal.assign_next(new, auth.uid(), false);
+    return new;
+  end if;
+
+  for team in select t.id from public.event_teams t where t.is_active order by lower(t.name), t.id loop
+    begin
+      if photographer_assignment_internal.save_event_team(new, team.id) then return new; end if;
+    exception when exclusion_violation then
+      continue;
+    end;
+  end loop;
+  insert into public.notifications (user_id, booking_id, title, message)
+    values (auth.uid(), new.id, 'New booking needs an event team',
+      'No complete team is available for the requested time and required roles.');
+  return new;
+end;
+$$;
+
+create or replace function photographer_assignment_internal.release_event_team()
+returns trigger language plpgsql security definer set search_path = pg_catalog
+as $$
+begin
+  update public.booking_event_member_reservations set reserved_during = null where booking_id = new.id;
+  if new.status <> 'completed' then
+    update public.booking_event_assignments set released_at = now() where booking_id = new.id and released_at is null;
+  end if;
+  return new;
+end;
+$$;
+
+create trigger release_event_team after update of status, booking_date, start_time, end_time on public.bookings
+  for each row when (old.status = 'confirmed' and (new.status <> 'confirmed' or
+    (old.booking_date, old.start_time, old.end_time) is distinct from (new.booking_date, new.start_time, new.end_time)))
+  execute function photographer_assignment_internal.release_event_team();
+
+-- Route both public manual tools and the retained backfill through the same category boundary.
+create or replace function photographer_assignment_internal.guard_assignment_category()
+returns trigger language plpgsql security definer set search_path = pg_catalog
+as $$
+begin
+  if exists (select 1 from public.bookings b where b.id = new.booking_id and b.service_category = 'large_event') then
+    raise exception 'This booking requires an event team' using errcode = '22023';
+  end if;
+  return new;
+end;
+$$;
+
+create trigger guard_assignment_category before insert or update of photographer_id on public.booking_photographer_assignments
+  for each row execute function photographer_assignment_internal.guard_assignment_category();
+
+create or replace function photographer_assignment_internal.backfill_confirmed()
+returns table (processed integer, assigned integer)
+language plpgsql security definer set search_path = pg_catalog
+as $$
+declare candidate record;
+declare admin_id uuid;
+begin
+  processed := 0;
+  assigned := 0;
+  for candidate in
+    with eligible as materialized (
+      select b as booking, h.changed_by as confirming_admin,
+        coalesce(h.created_at, b.created_at) as confirmation_time, b.id
+      from public.bookings b
+      left join lateral (
+        select history.created_at, history.changed_by from public.booking_status_history history
+        where history.booking_id = b.id and history.status = 'confirmed'
+        order by history.created_at desc, history.id desc limit 1
+      ) h on true
+      where b.status = 'confirmed' and b.service_category is distinct from 'large_event' and not exists (
+        select 1 from public.booking_photographer_assignments a where a.booking_id = b.id
+      )
+      order by coalesce(h.created_at, b.created_at), b.id
+      for update of b skip locked
+    )
+    select * from eligible order by confirmation_time, id
+  loop
+    admin_id := candidate.confirming_admin;
+    if admin_id is null or not coalesce(public.is_admin(admin_id), false) then
+      select p.id into admin_id from public.profiles p where p.role = 'admin' order by p.id limit 1;
+    end if;
+    processed := processed + 1;
+    if photographer_assignment_internal.assign_next(candidate.booking, admin_id, true) then
+      assigned := assigned + 1;
+    end if;
+  end loop;
+  return next;
+end;
+$$;
+
+revoke all on all functions in schema photographer_assignment_internal from public, anon, authenticated, service_role;
+revoke all on function public.assign_booking_event_team(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.assign_booking_event_team(uuid, uuid) to authenticated;
+
+-- docs/supabase-booking-page-service-category.sql
+-- Keep the live paging function's filters, grants and configuration. Add only the booking snapshot field.
+do $$
+declare
+  definition text := pg_get_functiondef(
+    'public.get_booking_page(text,text,text,text,uuid,boolean,timestamptz,uuid,integer)'::regprocedure
+  );
+  anchor constant text := '''booking_date'', b.booking_date, ''start_time'', b.start_time,';
+begin
+  if strpos(definition, '''service_category'', b.service_category') > 0 then return; end if;
+  if strpos(definition, anchor) = 0 then
+    raise exception 'Booking page projection differs from the expected schema';
+  end if;
+  execute replace(definition, anchor, '''service_category'', b.service_category, ' || anchor);
+end;
+$$;
+
+-- docs/supabase-single-event-team.sql
+alter table public.event_teams
+  add constraint event_team_single_name check (name = 'Event Team 1');
+alter table public.event_personnel alter column display_name drop not null;
+alter table public.event_team_members add constraint event_team_one_position_per_role unique (team_id, role);
+alter table public.booking_event_member_reservations alter column display_name drop not null;
+
+alter table public.booking_event_assignments add column reserved_during tsrange;
+update public.booking_event_assignments a set reserved_during = (
+  select r.reserved_during from public.booking_event_member_reservations r
+  where r.booking_id = a.booking_id and r.reserved_during is not null limit 1
+) where a.released_at is null;
+alter table public.booking_event_assignments add constraint event_team_no_overlap
+  exclude using gist (team_id with =, reserved_during with &&) where (reserved_during is not null);
+
+create or replace function photographer_assignment_internal.required_team_positions()
+returns text[] language sql immutable set search_path = pg_catalog
+as $$
+  select array['photographer', 'videographer', 'assistant_photographer', 'video_assistant', 'same_day_editor'];
+$$;
+
+insert into public.event_teams (name) values ('Event Team 1')
+on conflict ((lower(btrim(name)))) do nothing;
+
+do $$
+declare team uuid;
+declare position_role text;
+declare position_person uuid;
+begin
+  select id into strict team from public.event_teams where name = 'Event Team 1';
+  foreach position_role in array photographer_assignment_internal.required_team_positions() loop
+    if not exists (select 1 from public.event_team_members m where m.team_id = team and m.role = position_role) then
+      insert into public.event_personnel (display_name) values (null) returning id into position_person;
+      insert into public.event_team_members (team_id, person_id, role) values (team, position_person, position_role);
+    end if;
+  end loop;
+end;
+$$;
+
+create or replace function photographer_assignment_internal.configure_event_service_positions()
+returns trigger language plpgsql security definer set search_path = pg_catalog
+as $$
+begin
+  if new.service_category = 'large_event' then
+    new.required_event_roles := photographer_assignment_internal.required_team_positions();
+  end if;
+  return new;
+end;
+$$;
+
+create trigger configure_event_service_positions before insert or update of service_category, required_event_roles on public.services
+  for each row execute function photographer_assignment_internal.configure_event_service_positions();
+
+update public.services set required_event_roles = photographer_assignment_internal.required_team_positions()
+  where service_category = 'large_event'
+    and required_event_roles is distinct from photographer_assignment_internal.required_team_positions();
+
+create or replace function photographer_assignment_internal.save_event_team(
+  booking public.bookings, selected_team uuid
+) returns boolean language plpgsql security definer set search_path = pg_catalog
+as $$
+declare team public.event_teams%rowtype;
+declare lineup jsonb;
+declare available boolean;
+declare requested tsrange;
+begin
+  if exists (
+    select 1 from public.booking_event_assignments a where a.booking_id = booking.id
+      and a.team_id = selected_team and a.released_at is null
+  ) then return true; end if;
+
+  -- All assignment attempts for this team take the same lock before checking its schedule.
+  select * into team from public.event_teams t where t.id = selected_team and t.is_active for update;
+  if not found then return false; end if;
+  requested := tsrange(booking.booking_date + booking.start_time, booking.booking_date + booking.end_time, '[)');
+  if exists (select 1 from public.booking_event_assignments a where a.team_id = team.id
+    and a.booking_id <> booking.id and a.reserved_during && requested) then return false; end if;
+
+  perform 1 from public.event_team_members m join public.event_personnel p on p.id = m.person_id
+    where m.team_id = team.id order by p.id for share of m, p;
+  select jsonb_agg(jsonb_build_object('person_id', p.id, 'display_name', p.display_name, 'role', m.role) order by p.id),
+    count(*) = cardinality(photographer_assignment_internal.required_team_positions())
+    and photographer_assignment_internal.required_team_positions() <@ array_agg(m.role)
+    and bool_and(p.is_active and not exists (
+      select 1 from public.booking_event_member_reservations r
+      where r.person_id = p.id and r.booking_id <> booking.id and r.reserved_during && requested
+    ))
+  into lineup, available
+  from public.event_team_members m join public.event_personnel p on p.id = m.person_id where m.team_id = team.id;
+  if not coalesce(available, false) then return false; end if;
+
+  insert into public.booking_event_assignments (booking_id, team_id, team_name, reserved_during)
+    values (booking.id, team.id, team.name, requested)
+    on conflict (booking_id) do update set team_id = excluded.team_id, team_name = excluded.team_name,
+      reserved_during = excluded.reserved_during, released_at = null;
+  delete from public.booking_event_member_reservations where booking_id = booking.id;
+  insert into public.booking_event_member_reservations (booking_id, person_id, display_name, role, reserved_during)
+    select booking.id, m.person_id, m.display_name, m.role, requested
+    from jsonb_to_recordset(lineup) as m(person_id uuid, display_name text, role text);
+  insert into public.notifications (user_id, booking_id, title, message)
+    values (booking.client_id, booking.id, 'Event team updated', format('%s is assigned to your booking.', team.name));
+  return true;
+end;
+$$;
+
+create or replace function photographer_assignment_internal.release_event_team()
+returns trigger language plpgsql security definer set search_path = pg_catalog
+as $$
+begin
+  update public.booking_event_member_reservations set reserved_during = null where booking_id = new.id;
+  update public.booking_event_assignments
+    set reserved_during = null, released_at = case when new.status = 'completed' then null else now() end
+    where booking_id = new.id and released_at is null;
+  return new;
+end;
+$$;
+
+revoke insert, update on public.event_teams, public.event_personnel from authenticated;
+grant update (is_active) on public.event_teams to authenticated;
+grant update (is_active, display_name) on public.event_personnel to authenticated;
+revoke insert, update, delete on public.event_team_members from authenticated;
+revoke all on function photographer_assignment_internal.required_team_positions(),
+  photographer_assignment_internal.configure_event_service_positions() from public, anon, authenticated, service_role;
 
 commit;

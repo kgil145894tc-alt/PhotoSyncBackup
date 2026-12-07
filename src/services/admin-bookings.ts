@@ -6,8 +6,10 @@ import { createBookingStatusHistory } from '@/services/booking-status-history';
 import { createClientBookingStatusNotification } from '@/services/notifications';
 import { getDefaultWorkingHoursWindow } from '@/services/studio-settings';
 import { type AdminBookingRequest, type BookingStatus } from '@/types/admin-bookings';
+import { type ServiceCategory } from '@/types/services';
 
 export type BookingRow = {
+  service_category?: ServiceCategory | null;
   booking_date: string;
   client_id: string;
   contact_email: string | null;
@@ -41,6 +43,8 @@ export type BookingRow = {
 };
 
 type BookingConfirmationRow = {
+  service_category?: ServiceCategory | null;
+  service_duration_minutes?: number | null;
   booking_date: string;
   end_time: string;
   id: string;
@@ -72,6 +76,7 @@ export async function getAdminBookingRequest(
       contact_email,
       contact_phone,
       booking_date,
+      service_category,
       start_time,
       end_time,
       status,
@@ -209,6 +214,8 @@ async function validateAdminConfirmationAvailability(id: string) {
       booking_date,
       start_time,
       end_time,
+      service_category,
+      service_duration_minutes,
       services:service_id(duration_minutes, buffer_minutes, minimum_notice_days)
     `)
     .eq('id', id)
@@ -224,7 +231,10 @@ async function validateAdminConfirmationAvailability(id: string) {
   }
 
   const booking = data as unknown as BookingConfirmationRow;
-  const durationMinutes = Number(booking.services?.duration_minutes ?? 0);
+  const durationMinutes = Number(booking.service_duration_minutes ?? booking.services?.duration_minutes ?? 0);
+  if (booking.service_category === 'regular' && getTimeRangeMinutes(booking.start_time, booking.end_time) > 120) {
+    return { success: false, message: 'A regular photography booking cannot exceed two hours.' };
+  }
   const bufferMinutes = Number(booking.services?.buffer_minutes ?? 0);
   const minimumNoticeDays = Number(booking.services?.minimum_notice_days ?? 1);
 
@@ -387,6 +397,7 @@ export function mapBookingRow(row: BookingRow): AdminBookingRequest {
 
   return {
     bookingDate: row.booking_date,
+    serviceCategory: row.service_category,
     clientAvatarUrl: row.profiles?.avatar_url ?? null,
     clientEmail: row.contact_email ?? row.profiles?.email ?? 'No email provided',
     clientId: row.client_id,

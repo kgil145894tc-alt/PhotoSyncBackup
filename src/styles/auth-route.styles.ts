@@ -31,6 +31,8 @@ export const authRouteStyles = StyleSheet.create({
   inputRow: { minHeight: 54, backgroundColor: colors.field, borderWidth: 1,
     borderColor: colors.controlBorder, borderRadius: 14, flexDirection: 'row', alignItems: 'center' },
   inputFocused: { borderColor: colors.link, backgroundColor: '#172E45' },
+  inputError: { borderColor: colors.error },
+  fieldErrorText: { color: colors.error, fontFamily: 'Inter', fontSize: 13, lineHeight: 20 },
   input: { flex: 1, minWidth: 0, minHeight: 52, paddingHorizontal: 14, paddingVertical: 14,
     color: colors.ink, fontFamily: 'Inter', fontSize: 15, lineHeight: 22, outlineColor: colors.link },
   passwordToggle: { minWidth: 44, minHeight: 48, alignItems: 'center', justifyContent: 'center', marginRight: 4 },

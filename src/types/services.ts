@@ -2,6 +2,24 @@ import { type ImageSource } from 'expo-image';
 
 export type ServiceSlug = string;
 
+export type ServiceCategory = 'regular' | 'large_event';
+
+export const serviceCategories = {
+  regular: 'Regular Photography Service',
+  large_event: 'Large Event Service',
+} as const;
+
+export const eventRoles = {
+  photographer: 'Photographer',
+  videographer: 'Videographer',
+  assistant_photographer: 'Assistant Photographer',
+  video_assistant: 'Assistant Videographer',
+  same_day_editor: 'Editor (Same-Day Event)',
+} as const;
+
+export type EventRole = keyof typeof eventRoles;
+export const eventPositionRoles = Object.keys(eventRoles) as EventRole[];
+
 export type ServiceHighlight = {
   id: string;
   imageUrl: string;
@@ -10,6 +28,8 @@ export type ServiceHighlight = {
 };
 
 export type ServiceCatalogItem = {
+  serviceCategory?: ServiceCategory | null;
+  requiredEventRoles?: EventRole[];
   basePrice: number;
   bufferMinutes: number | null;
   cardDescription: string;
@@ -32,6 +52,7 @@ export type ServiceCatalogItem = {
 };
 
 export type PackageCatalogItem = {
+  serviceCategory?: ServiceCategory | null;
   badge?: string;
   bufferMinutes?: number | null;
   details: string;

@@ -4,9 +4,9 @@ import Svg, { Circle, Path } from 'react-native-svg';
 import { authRouteStyles as styles } from '@/styles/auth-route.styles';
 import { authColors } from '@/styles/auth-theme';
 
-export function AuthTextField({ label, value, onChangeText, creating, disabled }: {
+export function AuthTextField({ label, value, onChangeText, creating, disabled, error }: {
   label: string; value: string; onChangeText: (text: string) => void;
-  creating: boolean; disabled: boolean;
+  creating: boolean; disabled: boolean; error?: string;
 }) {
   const [focused, setFocused] = useState(false);
   const [visible, setVisible] = useState(false);
@@ -18,8 +18,8 @@ export function AuthTextField({ label, value, onChangeText, creating, disabled }
   return (
     <View style={styles.field}>
       <Text style={styles.label}>{label}</Text>
-      <View style={[styles.inputRow, focused && styles.inputFocused, disabled && styles.disabled]}>
-        <TextInput accessibilityLabel={label} autoCapitalize="none" autoCorrect={false}
+      <View style={[styles.inputRow, focused && styles.inputFocused, error && styles.inputError, disabled && styles.disabled]}>
+        <TextInput accessibilityLabel={label} accessibilityHint={error} autoCapitalize="none" autoCorrect={false}
           autoComplete={password ? creating ? 'new-password' : 'current-password' : email ? 'email' : 'username'}
           editable={!disabled} keyboardType={label.includes('Email') ? 'email-address' : 'default'}
           onChangeText={onChangeText} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
@@ -37,6 +37,9 @@ export function AuthTextField({ label, value, onChangeText, creating, disabled }
           </Svg>
         </Pressable> : null}
       </View>
+      {error ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.fieldErrorText}>
+        {error}
+      </Text> : null}
     </View>
   );
 }

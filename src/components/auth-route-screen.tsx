@@ -20,9 +20,12 @@ import { AuthTextField } from '@/components/auth-text-field';
 import { useMountedRef } from '@/hooks/use-mounted-ref';
 import { isGoogleSignInAvailableInBuild, signInWithGoogle } from '@/services/google-auth';
 import {
+  SIGNUP_SERVER_ERROR,
   sendPasswordResetEmail,
   signInWithPhotoSync,
   signUpClientAccount,
+  type RegistrationField,
+  type RegistrationResult,
 } from '@/services/auth';
 import { authRouteStyles as styles } from '@/styles/auth-route.styles';
 import { authColors } from '@/styles/auth-theme';
@@ -57,6 +60,7 @@ export function AuthRouteScreen({ variant }: AuthRouteScreenProps) {
       : '';
   });
   const [fieldValues, setFieldValues] = useState<Record<string, string>>({});
+  const [registrationError, setRegistrationError] = useState<{ field: RegistrationField; message: string }>();
   const [isForgotPasswordVisible, setIsForgotPasswordVisible] = useState(false);
   const [isPrivacyAccepted, setIsPrivacyAccepted] = useState(false);
   const [isResetEmailSending, setIsResetEmailSending] = useState(false);
@@ -84,6 +88,7 @@ export function AuthRouteScreen({ variant }: AuthRouteScreenProps) {
     }
     submissionPending.current = true;
     setAuthMessage('');
+    setRegistrationError(undefined);
     setIsSubmitting(true);
     try {
       const result = await signInWithGoogle();
@@ -164,8 +169,13 @@ export function AuthRouteScreen({ variant }: AuthRouteScreenProps) {
             <Text accessibilityRole="header" style={styles.formTitle}>{config.actionLabel}</Text>
             {config.fields.map((field) => (
                 <AuthTextField key={field} label={field} creating={variant === 'create'} disabled={isSubmitting}
+                  error={variant === 'create' && registrationError?.field === field ? registrationError.message : undefined}
                   onChangeText={(text) => {
                     if (authMessage) setAuthMessage('');
+                    if (registrationError?.field === field ||
+                        (registrationError?.field === 'Confirm Password' && field === 'Password')) {
+                      setRegistrationError(undefined);
+                    }
                     setFieldValues((values) => ({ ...values, [field]: text }));
                   }}
                   value={fieldValues[field] ?? ''}
@@ -224,6 +234,7 @@ export function AuthRouteScreen({ variant }: AuthRouteScreenProps) {
               onPress={async () => {
                 if (submissionPending.current) return;
                 setAuthMessage('');
+                setRegistrationError(undefined);
 
                 if (variant === 'create' && !isPrivacyAccepted) {
                   showAuthMessage(
@@ -236,15 +247,14 @@ export function AuthRouteScreen({ variant }: AuthRouteScreenProps) {
                 setIsSubmitting(true);
 
                 try {
-                  if (
-                    variant === 'create' &&
-                    fieldValues.Password !== fieldValues['Confirm Password']
-                  ) {
-                    showAuthMessage('Passwords do not match.');
+                  if (variant === 'create' && fieldValues.Username?.trim() && fieldValues.Email?.trim() &&
+                      fieldValues.Password && fieldValues.Password !== fieldValues['Confirm Password']) {
+                    setRegistrationError({ field: 'Confirm Password', message: fieldValues['Confirm Password']
+                      ? 'Passwords do not match.' : 'Please complete all required fields.' });
                     return;
                   }
 
-                  const result =
+                  const result: RegistrationResult =
                     variant === 'login'
                       ? await signInWithPhotoSync(
                           fieldValues.Email ?? '',
@@ -260,14 +270,18 @@ export function AuthRouteScreen({ variant }: AuthRouteScreenProps) {
                   if (!mounted.current) return;
 
                   if (result.message) {
-                    showAuthMessage(result.message);
+                    if (variant === 'create' && result.field) {
+                      setRegistrationError({ field: result.field, message: result.message });
+                    } else {
+                      showAuthMessage(result.message);
+                    }
                   }
 
                   // The root auth guard opens the role's navigator after sign-in.
                 } catch (error) {
                   if (!mounted.current) return;
                   showAuthMessage(
-                    error instanceof Error
+                    variant === 'create' ? SIGNUP_SERVER_ERROR : error instanceof Error
                       ? error.message
                       : 'Something went wrong. Please try again.',
                   );

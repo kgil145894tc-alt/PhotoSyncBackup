@@ -158,18 +158,41 @@ test('Registration still requires consent and matching passwords, then forwards 
   assert.match(text(render()), /Please agree/);
   assert.equal(calls.length, 0);
   nodes(render()).find((node) => node.props?.accessibilityRole === 'checkbox').props.onPress();
-  for (const [label, value] of [['Username', 'alex'], ['Email', 'alex@example.test'], ['Password', 'secret-test'], ['Confirm Password', 'different']]) {
+  for (const [label, value] of [['Username', 'alex'], ['Email', 'alex@example.test'], ['Password', 'secret-test']]) {
     field(render(), label).props.onChangeText(value);
   }
   await button(render(), 'Create Account').props.onPress();
-  assert.match(text(render()), /Passwords do not match/);
+  assert.equal(field(render(), 'Confirm Password').props.error, 'Please complete all required fields.');
+  field(render(), 'Confirm Password').props.onChangeText('different');
+  await button(render(), 'Create Account').props.onPress();
+  assert.equal(field(render(), 'Confirm Password').props.error, 'Passwords do not match.');
   assert.equal(calls.length, 0);
   field(render(), 'Confirm Password').props.onChangeText('secret-test');
-  assert.doesNotMatch(text(render()), /Passwords do not match/);
+  assert.equal(field(render(), 'Confirm Password').props.error, undefined);
   await button(render(), 'Create Account').props.onPress();
   assert.deepEqual(calls, [{ email: 'alex@example.test', fullName: 'alex', username: 'alex', password: 'secret-test' }]);
   assert.match(text(render()), /Please confirm your email/);
   assert.deepEqual(h.routes, []);
+});
+
+test('Registration places a signup error beside its input and clears it when that input changes', async () => {
+  const message = 'This username is already taken. Please choose another one.';
+  const h = harness('src/components/auth-route-screen.tsx', {
+    signUpClientAccount: async () => ({ field: 'Username', message }),
+  });
+  const render = () => h.render('AuthRouteScreen', { variant: 'create' });
+  nodes(render()).find((node) => node.props?.accessibilityRole === 'checkbox').props.onPress();
+  for (const [label, value] of [['Username', 'alex'], ['Email', 'alex@example.test'],
+    ['Password', 'secret-test'], ['Confirm Password', 'secret-test']]) {
+    field(render(), label).props.onChangeText(value);
+  }
+  await button(render(), 'Create Account').props.onPress();
+  assert.equal(field(render(), 'Username').props.error, message);
+  assert.equal(field(render(), 'Email').props.error, undefined);
+  field(render(), 'Email').props.onChangeText('other@example.test');
+  assert.equal(field(render(), 'Username').props.error, message);
+  field(render(), 'Username').props.onChangeText('another');
+  assert.equal(field(render(), 'Username').props.error, undefined);
 });
 
 test('Google signup requires consent and shares the pending lock with password login', async () => {

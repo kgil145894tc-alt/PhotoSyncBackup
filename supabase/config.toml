@@ -4,3 +4,7 @@ verify_jwt = false
 [functions.send-message-push]
 # Trusted scheduler uses MESSAGE_PUSH_WORKER_SECRET; function fails closed.
 verify_jwt = false
+
+[functions.check-signup-username]
+# PhotoSync sends the project's signed anon JWT before a user has a session.
+verify_jwt = true

@@ -12,6 +12,17 @@ type AuthResult = {
   route?: AuthRedirectRoute;
 };
 
+export type RegistrationField = 'Username' | 'Email' | 'Password' | 'Confirm Password';
+export type RegistrationResult = AuthResult & { field?: RegistrationField };
+type SignupError = { code?: string; message?: string; name?: string; status?: number };
+
+export const SIGNUP_SERVER_ERROR = "We couldn't create your account right now. Please try again later.";
+const SIGNUP_NETWORK_ERROR = 'Connection problem. Please check your internet connection and try again.';
+const SIGNUP_USERNAME_ERROR = 'This username is already taken. Please choose another one.';
+const SIGNUP_EMAIL_EXISTS = 'This email is already registered. Please use another email or log in.';
+const SIGNUP_INVALID_EMAIL = 'Please enter a valid email address.';
+const SIGNUP_WEAK_PASSWORD = 'Your password must meet the required security requirements.';
+
 export async function signInWithPhotoSync(emailInput: string, password: string): Promise<AuthResult> {
   const email = emailInput.trim().toLowerCase();
 
@@ -60,74 +71,113 @@ export async function signUpClientAccount({
   fullName: string;
   password: string;
   username: string;
-}): Promise<AuthResult> {
+}): Promise<RegistrationResult> {
   const normalizedEmail = email.trim().toLowerCase();
   const normalizedUsername = normalizeUsername(username);
   const usernameError = validateUsername(normalizedUsername);
 
   if (!fullName.trim() || !normalizedEmail || !password || !normalizedUsername) {
-    return { message: 'Please complete all required fields.' };
+    const field = !fullName.trim() || !normalizedUsername ? 'Username' : !normalizedEmail ? 'Email' : 'Password';
+    return { field, message: 'Please complete all required fields.' };
   }
 
   if (!/^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/.test(normalizedEmail)) {
-    return { message: 'Please enter a valid email address, like name@example.com.' };
+    return { field: 'Email', message: SIGNUP_INVALID_EMAIL };
   }
 
   if (usernameError) {
-    return { message: usernameError };
+    return { field: 'Username', message: usernameError };
   }
 
   if (password.length < 6) {
-    return { message: 'Password must be at least 6 characters.' };
+    return { field: 'Password', message: SIGNUP_WEAK_PASSWORD };
   }
 
   if (!supabase) {
-    return {
-      message: 'Supabase is not connected yet. Please check your .env values.',
-    };
+    return { message: SIGNUP_SERVER_ERROR };
   }
 
-  const { data, error } = await withTimeout(
-    supabase.auth.signUp({
-      email: normalizedEmail,
-      options: {
-        data: {
-          full_name: fullName.trim(),
-          role: 'client',
-          username: normalizedUsername,
-        },
-      },
-      password,
-    }),
-    'Signup is taking too long. Please check your internet connection and Supabase API key.',
-  );
+  const client = supabase;
+  const checkUsername = () => client.functions.invoke<{ available: boolean }>('check-signup-username', {
+    body: { username: normalizedUsername },
+    timeout: AUTH_TIMEOUT_MS,
+  });
 
-  if (error) {
-    return { message: getFriendlyAuthMessage(error.message) };
-  }
+  try {
+    const availability = await checkUsername();
+    if (availability.error) return getSignupFailure(availability.error);
+    if (availability.data?.available === false) return { field: 'Username', message: SIGNUP_USERNAME_ERROR };
+    if (availability.data?.available !== true) return { message: SIGNUP_SERVER_ERROR };
 
-  if (data.user && data.session) {
-    const { error: profileError } = await withTimeout(
-      supabase.from('profiles').upsert({
+    const { data, error } = await withTimeout(
+      client.auth.signUp({
         email: normalizedEmail,
-        full_name: fullName.trim(),
-        id: data.user.id,
-        role: 'client',
-        username: normalizedUsername,
-      }, { onConflict: 'id' }),
-      'Account was created, but saving the profile took too long.',
+        options: {
+          data: {
+            full_name: fullName.trim(),
+            role: 'client',
+            username: normalizedUsername,
+          },
+        },
+        password,
+      }),
+      SIGNUP_SERVER_ERROR,
     );
 
-    if (profileError) {
-      return { message: getFriendlyAuthMessage(profileError.message) };
+    if (error) {
+      // Auth masks trigger errors. A winning signup is committed by the time
+      // PostgreSQL rejects a concurrent loser on the username unique index.
+      if ((error.status === 500 || error.code === 'unexpected_failure') &&
+          error.message.trim().toLowerCase() === 'database error saving new user') {
+        try {
+          const latest = await checkUsername();
+          if (!latest.error && latest.data?.available === false) {
+            return { field: 'Username', message: SIGNUP_USERNAME_ERROR };
+          }
+        } catch {
+          // Keep the original server error when the follow-up is inconclusive.
+        }
+      }
+      return getSignupFailure(error);
     }
-  }
 
-  if (!data.session) {
-    return { message: 'Account created. Please confirm your email before logging in.' };
-  }
+    if (!data.user) return { message: SIGNUP_SERVER_ERROR };
 
-  return { route: '/home' };
+    // The database trigger creates the profile atomically with the auth user.
+    return data.session
+      ? { route: '/home' }
+      : { message: 'Check your email for a confirmation link. If you already have an account, log in instead.' };
+  } catch (error) {
+    return getSignupFailure(error);
+  }
+}
+
+function getSignupFailure(error: unknown): RegistrationResult {
+  if (typeof error !== 'object' || error === null) return { message: SIGNUP_SERVER_ERROR };
+  const { code, message, name, status } = error as SignupError;
+  const detail = typeof message === 'string' ? message.trim().toLowerCase() : '';
+
+  if (code === 'user_already_exists' || code === 'email_exists' || detail === 'user already registered') {
+    return { field: 'Email', message: SIGNUP_EMAIL_EXISTS };
+  }
+  if (code === 'email_address_invalid' || detail === 'unable to validate email address: invalid format' ||
+      detail === 'invalid email address') {
+    return { field: 'Email', message: SIGNUP_INVALID_EMAIL };
+  }
+  if (code === 'weak_password' || name === 'AuthWeakPasswordError') {
+    return { field: 'Password', message: SIGNUP_WEAK_PASSWORD };
+  }
+  if (code === '23505' && detail.includes('"profiles_username_unique_idx"')) {
+    return { field: 'Username', message: SIGNUP_USERNAME_ERROR };
+  }
+  // Browser fetch errors can also mean a rejected CORS preflight or an
+  // unavailable deployment. Only show the connection message when offline.
+  if (typeof navigator !== 'undefined' && navigator.onLine === false &&
+      (status === 0 || name === 'FunctionsFetchError' ||
+        /^(?:typeerror:\s*)?(?:failed to fetch|network request failed|load failed|networkerror when attempting to fetch resource)\.?$/.test(detail))) {
+    return { message: SIGNUP_NETWORK_ERROR };
+  }
+  return { message: SIGNUP_SERVER_ERROR };
 }
 
 export async function signOutPhotoSync() {

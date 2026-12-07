@@ -20,6 +20,8 @@ import Svg, { Circle, Path, Rect } from 'react-native-svg';
 
 import { AdminBrandHeader } from '@/components/admin-brand-header';
 import { showAppAlert } from '@/components/app-alert';
+import { PhotographerAssignment } from '@/components/photographer-assignment';
+import { EventTeamAssignment } from '@/components/event-team-assignment';
 import {
   formatStatusLabel,
   getAdditionalNotes,
@@ -212,6 +214,9 @@ function BookingDetailContent({ detail }: { detail: ReturnType<typeof useAdminBo
                 </View>
               ) : booking.status === 'confirmed' ? (
                 <>
+                  {booking.serviceCategory === 'large_event'
+                    ? <EventTeamAssignment key={booking.id} bookingId={booking.id} />
+                    : <PhotographerAssignment bookingId={booking.id} />}
                   <ResolvedRequestPanel booking={booking} />
                   <View style={styles.adminBookingDetailActionRow}>
                     <Pressable
@@ -225,7 +230,12 @@ function BookingDetailContent({ detail }: { detail: ReturnType<typeof useAdminBo
                   </View>
                 </>
               ) : (
-                <ResolvedRequestPanel booking={booking} />
+                <>
+                  {booking.status === 'completed' && booking.serviceCategory === 'large_event'
+                    ? <EventTeamAssignment key={booking.id} bookingId={booking.id} readOnly />
+                    : null}
+                  <ResolvedRequestPanel booking={booking} />
+                </>
               )}
           </>
         )}

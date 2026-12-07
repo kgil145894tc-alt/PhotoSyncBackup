@@ -151,6 +151,23 @@ export const clientBookingsStyles = StyleSheet.create({
     fontSize: 13,
     lineHeight: 20,
   },
+  assignment: {
+    backgroundColor: '#EDF2F7',
+    borderRadius: 12,
+    padding: 12,
+    gap: 6,
+  },
+  assignmentPositions: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 16, rowGap: 4 },
+  assignmentPosition: {
+    flexBasis: 150,
+    flexGrow: 1,
+    flexShrink: 1,
+    minWidth: 0,
+    color: muted,
+    fontFamily: 'Inter',
+    fontSize: 13,
+    lineHeight: 20,
+  },
   cardFooter: {
     flexDirection: 'row',
     alignItems: 'center',

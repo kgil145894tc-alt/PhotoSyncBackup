@@ -15,6 +15,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 
 import { showAppAlert } from '@/components/app-alert';
+import { useBookingPhotographers } from '@/hooks/use-booking-photographers';
 import { usePagedClientBookings } from '@/hooks/use-paged-client-bookings';
 import { useMountedRef } from '@/hooks/use-mounted-ref';
 import { setSelectedPackage } from '@/services/booking-draft';
@@ -26,6 +27,7 @@ import { type AdminBookingRequest } from '@/types/admin-bookings';
 import {
   BookingCollection,
   BookingDetailView,
+  type BookingAssignmentLookups,
   type BookingFilter,
 } from '@/components/client-bookings-view';
 
@@ -50,15 +52,39 @@ function BookingContent({ state, bookingId, activeFilter, onFilterChange }: {
   const acting = useRef(false);
   const missingAlerted = useRef<string | null>(null);
   const { bookings, isLoading, error, hasLoaded, isFresh, isRefreshing, isCurrentSession } = state;
+  const assignments = useBookingPhotographers(
+    bookings.filter(({ status }) => status === 'confirmed' || status === 'completed').map(({ id }) => id),
+    bookings.some(({ status }) => status === 'confirmed'),
+  );
+  const assignmentLookups: BookingAssignmentLookups = {
+    photographer: assignments?.namesError ? 'unavailable' : assignments?.names ? 'loaded' : 'loading',
+    eventTeam: assignments?.eventsError ? 'unavailable' : assignments?.events ? 'loaded' : 'loading',
+  };
+  const bookingsWithAssignments = bookings.map((booking) => {
+    if (booking.status !== 'confirmed' && booking.status !== 'completed') return booking;
+    const isEvent = booking.serviceCategory === 'large_event' || (
+      assignments?.events && Object.hasOwn(assignments.events, booking.id)
+    );
+    return {
+      ...booking,
+      serviceCategory: isEvent ? 'large_event' as const : booking.serviceCategory,
+      assignedPhotographer: isEvent ? undefined : assignments?.names?.[booking.id],
+      assignedEventTeam: isEvent ? assignments?.events?.[booking.id] ?? undefined : undefined,
+    };
+  });
   const [cancelTargetId, setCancelTargetId] = useState<string | null>(null);
   const [reschedulingBookingId, setReschedulingBookingId] = useState<
     string | null
   >(null);
   // Store IDs rather than row copies so details and the drawer follow updates.
-  const displayedBooking = bookings.find((booking) => booking.id === bookingId) ?? null;
+  const displayedBooking = bookingsWithAssignments.find((booking) => booking.id === bookingId) ?? null;
   const cancelTarget = bookings.find((booking) => booking.id === cancelTargetId && booking.status === 'pending') ?? null;
   const isCancelling = Boolean(state.cancellingId);
   const isActive = () => mounted.current && focused.current && isCurrentSession();
+  function refreshBookings() {
+    void state.refresh();
+    assignments?.refresh?.();
+  }
 
   useFocusEffect(useCallback(() => {
     focused.current = true;
@@ -118,7 +144,7 @@ function BookingContent({ state, bookingId, activeFilter, onFilterChange }: {
       showAppAlert('Booking unavailable', 'This booking could not be found in your account.');
       router.setParams({ bookingId: undefined });
     }
-  }, [bookingId, bookings, cancelTargetId, error, hasLoaded, isCurrentSession, isFresh, isRefreshing]));
+  }, [bookingId, bookings, cancelTargetId, error, hasLoaded, isCurrentSession, isFresh, isRefreshing, setCancelTargetId]));
 
   return (
     <MobilePage
@@ -130,12 +156,13 @@ function BookingContent({ state, bookingId, activeFilter, onFilterChange }: {
       footerInset={navHeight}
       navScroll={navScroll}
       scrollable={Boolean(bookingId)}
-      refreshControl={<RefreshControl refreshing={!isLoading && isRefreshing} onRefresh={() => { void state.refresh(); }} />}
+      refreshControl={<RefreshControl refreshing={!isLoading && isRefreshing} onRefresh={refreshBookings} />}
     >
       {bookingId && error ? <Text accessibilityRole="alert" style={bookingStyles.body}>{error}</Text> : null}
       {displayedBooking ? (
         <BookingDetailView
           booking={displayedBooking}
+          assignmentLookups={assignmentLookups}
           isRescheduling={reschedulingBookingId === displayedBooking.id}
           onCancel={() => { if (!acting.current && !isCancelling) setCancelTargetId(displayedBooking.id); }}
           onReschedule={() => handleRescheduleBooking(displayedBooking)}
@@ -145,7 +172,8 @@ function BookingContent({ state, bookingId, activeFilter, onFilterChange }: {
       ) : (
         <BookingCollection
           navScroll={navScroll}
-          bookings={bookings}
+          bookings={bookingsWithAssignments}
+          assignmentLookups={assignmentLookups}
           isLoading={isLoading}
           activeFilter={activeFilter}
           onFilterChange={onFilterChange}
@@ -154,7 +182,7 @@ function BookingContent({ state, bookingId, activeFilter, onFilterChange }: {
           isRefreshing={isRefreshing}
           isLoadingMore={state.isLoadingMore}
           hasMore={state.hasMore}
-          onRefresh={() => { void state.refresh(); }}
+          onRefresh={refreshBookings}
           onLoadMore={() => { void state.loadMore(); }}
           bottomPadding={insets.bottom + navHeight + 24}
           error={error}

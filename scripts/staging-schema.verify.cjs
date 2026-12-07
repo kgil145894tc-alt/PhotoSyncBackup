@@ -59,6 +59,22 @@ async function main() {
     assert.equal(constraint.rows[0]?.contype, 'x', 'The real confirmed-booking exclusion constraint must install.');
     console.log('PASS: the complete base schema installs into an empty PostgreSQL database with RLS and btree_gist.');
 
+    await db.exec(migration('supabase-signup-username-availability.sql'));
+    const available = async (username) => (await db.query(
+      'select public.is_signup_username_available($1) as available', [username],
+    )).rows[0].available;
+    const assertLookupPermissions = async (role) => {
+      await db.exec(`set role ${role}`);
+      await assert.rejects(() => available('freshclient'), (error) => error.code === '42501');
+      await db.exec('reset role');
+    };
+    await assertLookupPermissions('anon');
+    await assertLookupPermissions('authenticated');
+    await db.exec('set role service_role');
+    assert.equal(await available('FreshClient'), true);
+    assert.equal(await available('invalid username'), null);
+    await db.exec('reset role');
+
     await db.exec(migration('supabase-push-notifications.sql'));
     await db.exec(migration('supabase-messaging.sql'));
     await db.exec(migration('supabase-messaging.sql'));
@@ -71,6 +87,15 @@ async function main() {
 
     await db.query(`insert into auth.users(id,email,raw_user_meta_data) values($1,$2,$3::jsonb)`,
       [actorId, 'FreshClient@Example.Test', JSON.stringify({ full_name: 'Fresh Client', username: ' FreshClient ', role: 'admin' })]);
+    const duplicateId = '22222222-2222-4222-8222-222222222222';
+    await assert.rejects(() => db.query('insert into auth.users(id,email,raw_user_meta_data) values($1,$2,$3::jsonb)',
+      [duplicateId, 'another@example.test', JSON.stringify({ username: 'FRESHCLIENT' })]),
+    (error) => error.code === '23505' && error.constraint === 'profiles_username_unique_idx');
+    assert.equal((await db.query('select id from auth.users where id=$1', [duplicateId])).rows.length, 0);
+    await db.exec('set role service_role');
+    assert.equal(await available(' FRESHCLIENT '), false);
+    await db.exec('reset role');
+    console.log('PASS: only the server role can check username availability, and a duplicate username rolls back auth user creation.');
     await db.query("select set_config('request.jwt.claim.sub',$1,false)", [actorId]);
     await db.exec('set role authenticated');
     const profile = await db.query('select id,role,email,full_name,username from public.profiles');

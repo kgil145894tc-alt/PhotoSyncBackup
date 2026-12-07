@@ -13,7 +13,7 @@ The initial live bootstrap and follow-up function-access, extension-placement, a
 3. `docs/supabase-catalog-archives.sql` — archive constraints, partial indexes, reference guards, atomic archive RPC.
 4. `docs/supabase-service-images.sql` — catalog image columns and admin-managed public image bucket.
 5. `docs/supabase-profile-images.sql` — account-owned profile-image storage policies.
-6. `docs/supabase-booking-conflicts.sql` — active slot protection and availability RPC.
+6. `docs/supabase-booking-conflicts.sql` — active slot protection and availability RPC. `docs/supabase-photographer-assignments.sql` adds the photographer roster and assignment controls for confirmed bookings.
 7. `docs/supabase-calendar-date-guards.sql` — Philippine studio-time calendar write guards.
 8. `docs/supabase-calendar-summaries.sql` — bounded month summary RPC and date index.
 9. `docs/supabase-booking-expiration.sql` — atomic expiration/history RPC and corrected Manila-time policy.
@@ -21,7 +21,7 @@ The initial live bootstrap and follow-up function-access, extension-placement, a
 11. `docs/supabase-admin-notification-rpc.sql` — owner-checked booking notification RPC.
 12. `docs/supabase-scheduled-booking-reminders.sql` — caller-owned reminder RPC and dedupe index; this file only defines server routines and does not schedule a job.
 13. `docs/supabase-mark-notification-read.sql` — single/bulk ownership-checked read RPCs.
-14. `docs/supabase-usernames.sql` — username profile support; email lookup is denied to app callers.
+14. `docs/supabase-usernames.sql` and `docs/supabase-signup-username-availability.sql` — username uniqueness and the server-only registration availability lookup. Email lookup is denied to app callers. Deploy the registration Edge Function separately before testing signup.
 15. `docs/supabase-push-notifications.sql` — session-bound push registration and service-only delivery lookup.
 16. `docs/supabase-booking-pagination.sql` — paged client/admin bookings and exact counts; requires catalog image columns.
 17. `docs/supabase-messaging.sql` — private messaging backend and rollout controls, all disabled.
