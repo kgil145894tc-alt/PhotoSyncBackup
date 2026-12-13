@@ -55,10 +55,11 @@ test('Hidden admin navigation does not intercept touches or expose off-screen ta
 test('Floating admin tabs retain routes, expose the selected tab and avoid pushing the active route', () => {
   const { tree, routes } = renderNav(4);
   const tabs = nodes(tree).filter((node) => node.props?.accessibilityRole === 'tab');
-  assert.equal(tabs.length, 5);
-  assert.deepEqual(tabs.map((node) => node.props.accessibilityState.selected), [false, false, true, false, false]);
+  assert.equal(tabs.length, 7);
+  assert.deepEqual(tabs.map((node) => node.props.accessibilityState.selected), [false, false, true, false, false, false, false]);
+  assert.equal(tabs[5].props.accessibilityLabel, 'Client Management');
   tabs.forEach((tab) => tab.props.onPress());
-  assert.deepEqual(routes, ['/photographer', '/photographer/requests', '/photographer/services', '/photographer/profile']);
+  assert.deepEqual(routes, ['/photographer', '/photographer/requests', '/photographer/services', '/photographer/staff', '/photographer/clients', '/photographer/profile']);
   assert.equal(navigation.getTabRouteIndex('/photographer/calendar-slots'), 2);
   assert.equal(navigation.isBottomNavVisible('/photographer/requests/booking-id'), false);
 });
@@ -108,4 +109,56 @@ test('Badge reuses the newest studio-wide server count without fetching, then cl
   snapshot = { accountId: 'admin-b', entries: {} };
   assert.equal(useAdminPendingCount(), null);
   assert.equal(reads, 0);
+});
+
+
+test('Client Management renders loading, errors, empty search, and server pagination', () => {
+  const props = { revision: 0, onTotal: () => {}, onImport: () => {} };
+  let state;
+  let updates;
+  let cursor;
+  const { ClientDirectory } = load('src/components/client-directory.tsx', {
+    'expo-router': { useFocusEffect: () => {} },
+    'react': {
+      useCallback: (callback) => callback,
+      useState: (initial) => {
+        const index = cursor++;
+        return [index in state ? state[index] : initial, (value) => updates.push([index, value])];
+      },
+    },
+    'react-native': { Pressable: 'Pressable', Text: 'Text', TextInput: 'TextInput', View: 'View',
+      useWindowDimensions: () => ({ width: 1024 }), StyleSheet: { create: (value) => value } },
+    'react/jsx-runtime': { jsx, jsxs: jsx },
+    '@/hooks/use-mounted-ref': {},
+    '@/services/client-directory': { clientDirectoryPageSize: 50 },
+    '@/styles/photographer.styles': { photographerStyles: {} },
+    '@/styles/service-form.styles': { serviceFormStyles: {} },
+    '@/styles/admin-theme': theme,
+  });
+  const render = (nextState) => {
+    state = nextState;
+    updates = [];
+    cursor = 0;
+    return nodes(ClientDirectory(props));
+  };
+  const key = (term) => JSON.stringify([0, 0, 0, term]);
+  const hasText = (tree, value) => tree.some((node) => node.props?.children === value);
+  assert.ok(hasText(render({}), 'Loading clients…'));
+  assert.ok(hasText(render({ 3: { key: key(''), error: 'Could not load client records.' } }), 'Try again'));
+  assert.ok(hasText(render({ 0: 'missing', 3: { key: key('missing'), data: {
+    total: 51, filteredTotal: 0, page: 0, rows: [],
+  } } }), 'No clients match your search.'));
+  const tree = render({ 3: { key: key(''), data: {
+    total: 51, filteredTotal: 51, page: 0,
+    rows: [{ source: 'profile', id: 'client-1', full_name: 'Studio Client', account_status: 'registered' }],
+  } } });
+  assert.ok(hasText(tree, 'Name'));
+  assert.ok(hasText(tree, 'Status'));
+  assert.ok(!hasText(tree, 'Registration Date'));
+  const clientRow = tree.find((node) => node.props?.accessibilityLabel === 'View or edit Studio Client, Registered');
+  assert.equal(clientRow?.props?.accessibilityRole, 'button');
+  assert.equal(tree.find((node) => node.props?.placeholder === 'Search clients...')?.type, 'TextInput');
+  tree.find((node) => node.props?.label === 'Next').props.onPress();
+  assert.equal(updates[0][0], 1);
+  assert.equal(updates[0][1].index, 1);
 });

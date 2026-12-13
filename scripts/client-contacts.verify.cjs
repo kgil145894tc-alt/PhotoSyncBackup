@@ -18,7 +18,7 @@ test('historical clients import without Auth, keep private records, and link onl
       grant usage on schema public, auth to anon, authenticated;
       alter default privileges in schema public grant execute on functions to anon,authenticated,service_role;
       create table auth.users(id uuid primary key,email text,raw_user_meta_data jsonb,raw_app_meta_data jsonb,
-        email_confirmed_at timestamptz,confirmation_sent_at timestamptz);
+        email_confirmed_at timestamptz,confirmation_sent_at timestamptz,created_at timestamptz default now());
       create table auth.identities(user_id uuid references auth.users(id), provider text, identity_data jsonb);
       create function auth.uid() returns uuid language sql stable as $$
         select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid;
@@ -102,6 +102,44 @@ test('historical clients import without Auth, keep private records, and link onl
       [{id:id(2),full_name:'Account 2'},{id:id(3),full_name:'Account 3'}]);
     assert.equal((await db.query('select client_id from public.bookings where id=$1',[id(90)])).rows[0].client_id,id(2));
     await assert.rejects(() => db.query("insert into public.client_contacts (email,full_name,auth_user_id) values('second@example.com','Second',$1)",[id(3)]), { code:'23505' });
+    await db.exec(sql('supabase-client-management.sql'));
+    const directory = async (page = 0, search = '') => (await db.query(
+      'select public.get_client_directory_page($1,$2) as result', [page, search])).rows[0].result;
+    const strict = async (...rows) => (await db.query('select public.import_registered_client_profiles($1) as result',
+      [JSON.stringify(rows)])).rows[0].result;
+    await as(null, 'anon');
+    await assert.rejects(() => directory(), { code: '42501' });
+    await as(2);
+    await assert.rejects(() => directory(), { code: '42501' });
+    await assert.rejects(() => strict(record('registered@example.com')), { code: '42501' });
+    await as(1);
+    const registeredOnly = await strict(record('registered@example.com','Updated Profile'), record('missing@example.com'), record('admin@example.com'));
+    assert.deepEqual(registeredOnly.map((row) => row.status), ['updated','failed','failed']);
+    assert.match(registeredOnly[1].reason,/No existing client authentication account/);
+    assert.match(registeredOnly[2].reason,/Only client accounts/);
+    await db.exec('reset role');
+    assert.equal((await db.query('select full_name from public.profiles where id=$1',[id(2)])).rows[0].full_name,'Updated Profile');
+    await as(1);
+    assert.equal((await directory(0, 'HISTORICAL@')).rows[0].booking_profile_id, id(3));
+    assert.equal((await directory(0, 'no match')).filteredTotal, 0);
+    assert.equal((await directory(0, '%')).filteredTotal, 0);
+    const filtered = await directory(99, 'updated profile');
+    assert.equal(filtered.page, 0);
+    assert.equal(filtered.total, 2);
+    assert.equal(filtered.filteredTotal, 1);
+    assert.equal(filtered.rows[0].booking_profile_id, id(2));
+    assert.ok(filtered.rows[0].registered_at);
+    await db.exec('reset role');
+    await db.exec("insert into public.client_contacts(email,full_name) select x || '@directory.test','Directory Client ' || x from generate_series(1,51) x");
+    await as(1);
+    const firstPage = await directory(0, '@directory.test');
+    const secondPage = await directory(1, '@directory.test');
+    assert.equal(firstPage.rows.length, 50);
+    assert.equal(secondPage.rows.length, 1);
+    assert.equal(secondPage.total, 53);
+    assert.equal(secondPage.filteredTotal, 51);
+    assert.ok(!firstPage.rows.some((row) => row.id === secondPage.rows[0].id));
+    assert.equal((await directory(999,'@directory.test')).page, 1);
   } finally {
     await db.close();
   }

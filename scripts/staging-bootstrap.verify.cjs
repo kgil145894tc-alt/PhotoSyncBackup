@@ -101,7 +101,7 @@ async function main() {
       create schema auth; create schema storage; create schema realtime;
       grant usage on schema auth, storage, realtime, public to anon, authenticated, service_role;
       alter default privileges in schema public grant execute on functions to anon,authenticated,service_role;
-      create table auth.users(id uuid primary key,email text,raw_user_meta_data jsonb,
+      create table auth.users(id uuid primary key,email text,raw_user_meta_data jsonb,created_at timestamptz default now(),
         email_confirmed_at timestamptz,confirmation_sent_at timestamptz);
       create table auth.identities(user_id uuid references auth.users(id),provider text,identity_data jsonb);
       create table auth.sessions(id uuid primary key,user_id uuid references auth.users(id) on delete cascade,not_after timestamptz);
@@ -266,7 +266,7 @@ async function main() {
     await db.exec('reset role');
     await db.query(`update public.services set service_category='regular', buffer_minutes=15, duration_minutes=60
       where slug in ('portrait-photography','graduation-photography')`);
-    await db.query("insert into public.photographers(display_name) values ('Regular One'), ('Regular Two')");
+    await db.query("insert into public.photographers(display_name, regular_position) values ('Owner', 'owner'), ('Brother', 'owners_brother')");
     const graduation = (await db.query(`insert into public.packages (service_id,name,price)
       select id,'Capacity test graduation package',500 from public.services where slug='graduation-photography'
       returning id as package_id, service_id`)).rows[0];
@@ -310,6 +310,103 @@ async function main() {
     await asUser(third);
     assert.ok((await availability()).includes('same'));
     console.log('PASS: two regular services can share a start time and receive different photographers, a third is denied, buffers are enforced, and cancellation reopens capacity.');
+    await db.exec('reset role');
+    const archivedStaff = (await db.query("insert into public.photographers(display_name,is_active) values('Former Secretary',false) returning id")).rows[0].id;
+    const roster = (await db.query('select id, regular_position from public.photographers order by regular_position')).rows;
+    const owner = roster.find((person) => person.regular_position === 'owner').id;
+    const brother = roster.find((person) => person.regular_position === 'owners_brother').id;
+    const setting = (service, ids, preferred) => db.query('select public.set_photographer_service_settings($1,$2,$3)', [service, ids, preferred]);
+    const at = async (offset) => (await db.query('select ($1::date+$2::int)::text as date', [bookingDate.date, offset])).rows[0].date;
+    const dateWithDefault = await at(2);
+    const dateWithInactiveDefault = await at(3);
+    const request = async (user, service, date, end = '11:00') => (await db.query(
+      'insert into public.bookings(client_id,service_id,package_id,booking_date,start_time,end_time) values($1,$2,$3,$4,$5,$6) returning id',
+      [user,service.service_id,service.package_id,date,'10:00',end])).rows[0].id;
+    const confirmRequest = (id) => db.query("update public.bookings set status='confirmed' where id=$1", [id]);
+    const serviceAvailability = async (service, date) => (await db.query(
+      'select public.get_service_regular_booking_availability($1,$2,15,null,$3) as slots',
+      [date, JSON.stringify(windows), service])).rows[0].slots;
+    const savedAssignment = async (id) => (await db.query(
+      'select photographer_id, photographer_name, reserved_during from public.booking_photographer_assignments where booking_id=$1', [id])).rows[0];
+
+    await asUser(client);
+    await assert.rejects(() => setting(catalog.service_id, [owner], owner), { code: '42501' });
+    await assert.rejects(() => db.query('select * from public.get_photographer_service_settings()'), { code:'42501' });
+    await assert.rejects(() => db.query('select public.set_regular_photographer_position($1,null)', [owner]), { code:'42501' });
+
+    await asUser(admin);
+    const extra = (await db.query("insert into public.photographers(display_name) values('Unqualified staff') returning id")).rows[0].id;
+    await assert.rejects(() => setting(catalog.service_id, [extra], extra), { code:'22023' });
+    await assert.rejects(() => setting(catalog.service_id, [owner], brother), { code:'22023' });
+    await assert.rejects(() => db.query("select public.set_regular_photographer_position($1,'owner')",[extra]), { code:'23505' });
+    await assert.rejects(() => db.query("insert into public.photographers(display_name) values('Secretary')"), { code:'23514' });
+    await assert.rejects(() => db.query("select public.set_regular_photographer_position($1,'owner')",[archivedStaff]), { code:'23514' });
+    await setting(catalog.service_id,[owner,brother],owner);
+    await setting(graduation.service_id,[owner],owner);
+    await asUser(client);
+    const firstPreferred = await request(client,catalog,dateWithDefault);
+    await asUser(admin);
+    await confirmRequest(firstPreferred);
+    await asUser(other);
+    assert.ok(!(await serviceAvailability(graduation.service_id,dateWithDefault)).includes('same'));
+    await assert.rejects(() => request(other,graduation,dateWithDefault), { code:'23P01',constraint:'regular_booking_capacity' });
+    await asUser(admin);
+    await setting(graduation.service_id,[owner,brother],owner);
+    await asUser(other);
+    assert.ok((await serviceAvailability(graduation.service_id,dateWithDefault)).includes('same'));
+    const fallback = await request(other,graduation,dateWithDefault);
+    await asUser(admin);
+    await confirmRequest(fallback);
+    await assert.rejects(() => db.query('select public.assign_booking_photographer($1,$2)',[fallback,owner]), { code:'23P01' });
+
+    await db.exec('reset role');
+    assert.equal((await savedAssignment(firstPreferred)).photographer_id, owner);
+    assert.equal((await savedAssignment(fallback)).photographer_id, brother);
+    const snapshot = await savedAssignment(firstPreferred);
+    await asUser(admin);
+    await db.query("update public.photographers set display_name='Edited Owner',is_active=false where id=$1",[owner]);
+    await setting(catalog.service_id,[owner],owner);
+    await asUser(client);
+    assert.deepEqual(await serviceAvailability(catalog.service_id,dateWithInactiveDefault), []);
+    await assert.rejects(() => request(client,catalog,dateWithInactiveDefault), { code:'23P01' });
+    await asUser(admin);
+    await setting(catalog.service_id,[owner,brother],owner);
+    await asUser(client);
+    await assert.rejects(() => request(client,catalog,dateWithInactiveDefault,'13:00'), { code:'23514' });
+    const onlyActive = await request(client,catalog,dateWithInactiveDefault);
+    await asUser(admin);
+    await confirmRequest(onlyActive);
+    await db.query('update public.photographers set is_active=true where id=$1',[owner]);
+    const largeService = (await db.query("update public.services set service_category='large_event' where slug='wedding-photography' returning id")).rows[0].id;
+    await assert.rejects(() => setting(largeService,[brother],brother), { code:'22023' });
+    await db.exec('reset role');
+    assert.deepEqual(await savedAssignment(firstPreferred),snapshot);
+    assert.equal((await savedAssignment(onlyActive)).photographer_id,brother);
+    const dateWithPending = await at(4);
+    await asUser(admin);
+    await setting(graduation.service_id,[owner],owner);
+    await asUser(client);
+    const flexible = await request(client,catalog,dateWithPending);
+    await asUser(other);
+    const needsOwner = await request(other,graduation,dateWithPending);
+    await asUser(admin);
+    await confirmRequest(flexible);
+    await confirmRequest(needsOwner);
+    await db.exec('reset role');
+    assert.equal((await savedAssignment(flexible)).photographer_id,brother);
+    assert.equal((await savedAssignment(needsOwner)).photographer_id,owner);
+
+    const eventPackage = (await db.query("insert into public.packages(service_id,name,price) values($1,'Assignment settings event',1000) returning id as package_id, service_id",[largeService])).rows[0];
+    const eventDate = await at(12);
+    await asUser(client);
+    const eventRequest = await request(client,eventPackage,eventDate,'14:00');
+    await asUser(admin);
+    await confirmRequest(eventRequest);
+    await assert.rejects(() => db.query('select public.assign_booking_photographer($1,$2)',[eventRequest,owner]), { code:'22023' });
+    await db.exec('reset role');
+    assert.equal(await savedAssignment(eventRequest),undefined);
+    assert.equal((await db.query('select count(*)::int as n from public.booking_event_member_reservations where booking_id=$1',[eventRequest])).rows[0].n,5);
+    console.log('PASS: service eligibility on submission, default selection and fallback, inactive roster enforcement, administrator permissions, and unchanged confirmed assignments.');
     console.log('Offline bootstrap verification passed. Actual Supabase Auth/JWTs, Storage API, private Realtime connections, and devices still require staging tests.');
   } finally { await db.close(); }
 }

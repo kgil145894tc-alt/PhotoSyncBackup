@@ -8,14 +8,33 @@ export type ClientRecord = {
   full_name: string | null;
   phone: string | null;
   username: string | null;
+  registered_at: string | null;
+  booking_profile_id: string | null;
   account_status: 'registered' | 'no_account' | 'unlinked';
 };
 
-export async function getClientRecords(offset: number): Promise<ClientRecord[]> {
+export type ClientDirectoryPage = { rows: ClientRecord[]; total: number; filteredTotal: number; page: number };
+
+export async function getClientDirectoryPage(page: number, search: string): Promise<ClientDirectoryPage> {
   if (!supabase) throw new Error('PhotoSync is not connected.');
-  const { data, error } = await supabase.rpc('list_client_records', { p_offset: offset });
+  const { data, error } = await supabase.rpc('get_client_directory_page', { p_page: page, p_search: search });
   if (error) throw error;
-  return data ?? [];
+  if (!data || !Array.isArray(data.rows)) throw new Error('PhotoSync returned an invalid client directory page.');
+  return data;
+}
+
+export type ClientHistoryBooking = {
+  id: string; booking_date: string; start_time: string; status: string;
+  services: { name: string } | null;
+};
+
+export async function getClientBookingHistory(profileId: string, offset: number): Promise<ClientHistoryBooking[]> {
+  if (!supabase) throw new Error('PhotoSync is not connected.');
+  const { data, error } = await supabase.from('bookings').select('id, booking_date, start_time, status, services(name)')
+    .eq('client_id', profileId).order('booking_date', { ascending: false })
+    .order('start_time', { ascending: false }).order('id').range(offset, offset + 9);
+  if (error) throw error;
+  return (data ?? []) as unknown as ClientHistoryBooking[];
 }
 
 export async function updateClientRecord(record: ClientRecord, name: string, phone: string, email: string) {

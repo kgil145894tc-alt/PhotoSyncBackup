@@ -1,5 +1,5 @@
 const clientTabs = new Set(['home', 'services', 'book', 'about', 'profile']);
-const photographerTabs = new Set(['index', 'requests', 'calendar', 'calendar-slots', 'services', 'profile']);
+const photographerTabs = new Set(['index', 'requests', 'calendar', 'calendar-slots', 'services', 'staff', 'clients', 'profile']);
 
 export function isMainTabScreen(name: string, area: 'client' | 'photographer') {
   return (area === 'client' ? clientTabs : photographerTabs).has(name);

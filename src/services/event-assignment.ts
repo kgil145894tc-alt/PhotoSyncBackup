@@ -3,7 +3,7 @@ import { eventPositionRoles, eventRoles, type EventRole } from '@/types/services
 
 export type EventTeam = { id: string; name: string; is_active: boolean };
 export type EventPerson = { id: string; display_name: string | null; is_active: boolean };
-export type EventMember = { team_id: string; person_id: string; role: EventRole };
+export type EventMember = { team_id: string; person_id: string; role: EventRole; is_required_position?: boolean };
 export type EventAssignment = { name: string; members: string[] };
 type EventAssignmentRow = {
   booking_id: string;
@@ -16,15 +16,32 @@ export async function getEventRoster() {
   const [teams, people, members] = await Promise.all([
     supabase.from('event_teams').select('id, name, is_active').order('name'),
     supabase.from('event_personnel').select('id, display_name, is_active').order('display_name'),
-    supabase.from('event_team_members').select('team_id, person_id, role'),
+    supabase.from('event_team_members').select(),
   ]);
   const error = teams.error ?? people.error ?? members.error;
   if (error) throw error;
   return {
-    teams: (teams.data ?? []) as EventTeam[],
+    teams: ((teams.data ?? []) as EventTeam[]).map((team) => ({ ...team, name: eventTeamDisplayName(team.name) })),
     people: (people.data ?? []) as EventPerson[],
     members: (members.data ?? []) as EventMember[],
   };
+}
+
+export async function saveAdditionalEventTeamMember(
+  teamId: string, personId: string | null, displayName: string | null, role: EventRole,
+) {
+  if (!supabase) throw new Error('Supabase is unavailable.');
+  const { error } = await supabase.rpc('save_additional_event_team_member', {
+    p_team_id: teamId, p_person_id: personId, p_display_name: displayName, p_role: role,
+  });
+  if (error?.code === '23505') throw new Error('A team member with that name already exists.');
+  if (error?.code === '22023') throw new Error('Check the member’s name and role.');
+  if (error?.code === 'PGRST202') throw new Error('Adding team members requires the event team database update.');
+  if (error) throw error;
+}
+
+function eventTeamDisplayName(name: string) {
+  return name === 'Event Team 1' ? 'Event Team' : name;
 }
 
 export async function saveEventPosition(id: string, displayName: string, active: boolean) {
@@ -72,7 +89,7 @@ export async function getBookingEventAssignments(bookingIds: string[], signal?: 
       const members = [...team.booking_event_member_reservations].sort((a, b) =>
         eventPositionRoles.indexOf(a.role) - eventPositionRoles.indexOf(b.role));
       events[team.booking_id] = {
-        name: team.team_name,
+        name: eventTeamDisplayName(team.team_name),
         members: members.map(({ display_name, role }) => {
           const name = display_name?.trim();
           return name ? `${name} · ${eventRoles[role]}` : eventRoles[role];

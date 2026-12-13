@@ -3,8 +3,8 @@ import { useCallback, useRef, useState } from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
 
 import { useMountedRef } from '@/hooks/use-mounted-ref';
-import { addPhotographer, getPhotographerRoster, updatePhotographer,
-  type PhotographerRosterEntry } from '@/services/photographer-assignment';
+import { addPhotographer, getPhotographerRoster, updatePhotographer, regularPhotographerPositions, setRegularPhotographerPosition,
+  type PhotographerRosterEntry, type RegularPhotographerPosition } from '@/services/photographer-assignment';
 import { serviceFormStyles as styles } from '@/styles/service-form.styles';
 
 export function PhotographerRoster() {
@@ -48,8 +48,7 @@ export function PhotographerRoster() {
 
   return (
     <View style={[styles.sectionCard, { gap: 10 }]}>
-      <Text accessibilityRole="header" style={styles.label}>Regular Photographer Roster</Text>
-      <Text style={styles.label}>Add qualified regular photographers here. Event staff are managed in Event Team 1.</Text>
+      <Text accessibilityRole="header" style={styles.label}>Studio Photographers</Text>
       {error ? <Text accessibilityRole="alert" style={styles.label}>{error}</Text> : null}
       {!rows ? (
         <Pressable accessibilityRole="button" disabled={!error} onPress={() => setReload((value) => value + 1)}>
@@ -80,6 +79,21 @@ function PhotographerEntry({ row, busy, save }: {
         onPress={() => void save(() => updatePhotographer(row.id, { display_name: name }))}>
         <Text style={styles.label}>Save Name</Text>
       </Pressable>
+      {row.regular_position === undefined ? null : row.regular_position ? (
+        <Pressable accessibilityRole="button" disabled={busy}
+          onPress={() => void save(() => setRegularPhotographerPosition(row.id, null))}>
+          <Text style={styles.label}>{regularPhotographerPositions[row.regular_position]} · Clear position</Text>
+        </Pressable>
+      ) : (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          {(Object.keys(regularPhotographerPositions) as RegularPhotographerPosition[]).map((position) => (
+            <Pressable key={position} accessibilityRole="button" disabled={busy} style={styles.categoryOption}
+              onPress={() => void save(() => setRegularPhotographerPosition(row.id, position))}>
+              <Text style={styles.categoryText}>Designate as {regularPhotographerPositions[position]}</Text>
+            </Pressable>
+          ))}
+        </View>
+      )}
       <Pressable accessibilityRole="switch" accessibilityLabel={row.display_name + ' active'}
         accessibilityState={{ checked: row.is_active, disabled: busy }} disabled={busy}
         onPress={() => void save(() => updatePhotographer(row.id, { is_active: !row.is_active }))}>

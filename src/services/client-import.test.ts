@@ -57,8 +57,8 @@ it('rejects malformed files, unsafe columns and files beyond the limits', async 
     .rejects.toThrow('Row 1');
   await expect(readClientImportFile(csv(header + '\n' + 'a@example.com,Name,,\n'.repeat(201))))
     .rejects.toThrow('more than 200');
-  await expect(readClientImportFile(csv('x'.repeat(512 * 1024 + 1))))
-    .rejects.toThrow('512 KB');
+  await expect(readClientImportFile(csv('x'.repeat(5 * 1024 * 1024 + 1))))
+    .rejects.toThrow('5 MB');
 });
 
 it('reads a real Excel workbook and refuses numeric phone cells', async () => {
@@ -101,4 +101,30 @@ it('distinguishes permissions and request failures without exposing internal err
   await expect(importClientProfiles(prepared)).rejects.toThrow('could not confirm');
   rpc.mockResolvedValueOnce({ data: [], error: null });
   await expect(importClientProfiles(prepared)).rejects.toThrow('could not confirm');
+});
+
+it('reads a real legacy Excel workbook and preserves text phone numbers', async () => {
+  const { utils, write } = await import('xlsx');
+  const workbook = utils.book_new();
+  utils.book_append_sheet(workbook, utils.aoa_to_sheet([
+    ['email', 'full_name', 'phone', 'username'],
+    ['person@example.test', 'Studio Client', '09171234567', 'studio.client'],
+  ]), 'Clients');
+  const bytes = write(workbook, { type: 'array', bookType: 'biff8' });
+  const prepared = await readClientImportFile(new File([bytes], 'clients.xls'));
+  expect(prepared.rows[0].values.phone).toBe('09171234567');
+});
+
+it('rejects an invalid legacy workbook with a spreadsheet extension', async () => {
+  await expect(readClientImportFile(new File(['not a workbook'], 'clients.xls')))
+    .rejects.toThrow('Could not read the Excel workbook');
+});
+
+it('reports unmatched emails from the registered-client import RPC', async () => {
+  const prepared = await readClientImportFile(csv('email,full_name,phone,username\nmissing@example.test,Missing,,'));
+  rpc.mockResolvedValue({ error: null, data: [{ status: 'failed', reason: 'No existing client authentication account matches this email.' }] });
+  await expect(importClientProfiles(prepared, true)).resolves.toEqual([
+    { rowNumber: 2, status: 'failed', reason: 'No existing client authentication account matches this email.' },
+  ]);
+  expect(rpc).toHaveBeenCalledWith('import_registered_client_profiles', { p_rows: prepared.rows.map((row) => row.values) });
 });

@@ -167,7 +167,7 @@ test('Event booking assignments show role labels for unnamed positions and retai
     exports, require: (name) => name === '@/lib/supabase' ? { supabase } : serviceTypes,
   });
   const result = await exports.getBookingEventAssignments(['booking']);
-  assert.equal(result.booking.name, 'Event Team 1');
+  assert.equal(result.booking.name, 'Event Team');
   assert.deepEqual(Array.from(result.booking.members), [
     'Photographer', 'Test Member · Assistant Videographer', 'Editor (Same-Day Event)',
   ]);

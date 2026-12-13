@@ -11,6 +11,8 @@ export type PhotographerTabRoute =
   | "/photographer/requests"
   | "/photographer/calendar"
   | "/photographer/services"
+  | "/photographer/staff"
+  | "/photographer/clients"
   | "/photographer/profile";
 
 export type TabRoute = ClientTabRoute | PhotographerTabRoute;
@@ -24,6 +26,7 @@ export type TabIconName =
   | "dashboard"
   | "requests"
   | "calendar"
+  | "staff"
   | "clients"
   | "notifications";
 
@@ -91,6 +94,18 @@ export const PHOTOGRAPHER_TAB_ITEMS: TabItem[] = [
     icon: "services",
     label: "SERVICES",
     route: "/photographer/services",
+  },
+  {
+    accessibilityLabel: "Staff",
+    icon: "staff",
+    label: "STAFF",
+    route: "/photographer/staff",
+  },
+  {
+    accessibilityLabel: "Client Management",
+    icon: "clients",
+    label: "CLIENTS",
+    route: "/photographer/clients",
   },
   {
     accessibilityLabel: "Profile",

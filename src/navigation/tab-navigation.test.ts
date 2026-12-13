@@ -40,7 +40,9 @@ describe("Tab navigation tests", () => {
       expect(getTabRouteIndex("/photographer/requests")).toBe(1);
       expect(getTabRouteIndex("/photographer/calendar")).toBe(2);
       expect(getTabRouteIndex("/photographer/services")).toBe(3);
-      expect(getTabRouteIndex("/photographer/profile")).toBe(4);
+      expect(getTabRouteIndex("/photographer/staff")).toBe(4);
+      expect(getTabRouteIndex("/photographer/clients")).toBe(5);
+      expect(getTabRouteIndex("/photographer/profile")).toBe(6);
     });
 
     it("maps calendar slots to the calendar tab", () => {
@@ -89,6 +91,8 @@ describe("Tab navigation tests", () => {
       expect(isBottomNavVisible("/photographer/requests")).toBe(true);
       expect(isBottomNavVisible("/photographer/calendar")).toBe(true);
       expect(isBottomNavVisible("/photographer/services")).toBe(true);
+      expect(isBottomNavVisible("/photographer/staff")).toBe(true);
+      expect(isBottomNavVisible("/photographer/clients")).toBe(true);
       expect(isBottomNavVisible("/photographer/profile")).toBe(true);
     });
 

@@ -3,20 +3,22 @@ import { Directory, File, Paths } from 'expo-file-system';
 import { Pressable, Text } from 'react-native';
 
 import { type ClientImportFile } from '@/services/client-import';
+import { adminColors } from '@/styles/admin-theme';
 import { photographerStyles as styles } from '@/styles/photographer.styles';
 
 export type ClientImportPickerProps = {
   disabled: boolean;
+  label: string;
   onFile: (file: ClientImportFile) => Promise<void>;
   onError: () => void;
 };
 
-export function ClientImportPicker({ disabled, onFile, onError }: ClientImportPickerProps) {
+export function ClientImportPicker({ disabled, label, onFile, onError }: ClientImportPickerProps) {
   async function chooseFile() {
     try {
       const result = await getDocumentAsync({
         copyToCacheDirectory: true,
-        type: ['text/csv', 'text/plain', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
+        type: ['text/csv', 'text/plain', 'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
       });
       if (result.canceled) return;
       const asset = result.assets[0];
@@ -41,8 +43,8 @@ export function ClientImportPicker({ disabled, onFile, onError }: ClientImportPi
 
   return (
     <Pressable accessibilityRole="button" disabled={disabled}
-      style={[styles.actionButton, styles.secondaryActionButton, disabled && { opacity: 0.6 }]} onPress={() => void chooseFile()}>
-      <Text style={styles.actionText}>Choose CSV or Excel file</Text>
+      style={[styles.adminDashboardViewAllButton, { backgroundColor: adminColors.blueSoft, borderRadius: 18, paddingHorizontal: 13 }, disabled && { opacity: 0.6 }]} onPress={() => void chooseFile()}>
+      <Text style={styles.adminDashboardViewAllText}>{label}</Text>
     </Pressable>
   );
 }

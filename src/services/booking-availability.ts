@@ -52,16 +52,20 @@ export async function getAvailableRegularBookingWindowIds(
   windows: BookingWindow[],
   bufferMinutes: number,
   excludedBookingId?: string,
+  serviceId?: string,
 ): Promise<Set<string>> {
   if (!windows.length) return new Set();
   if (!supabase) throw new Error('Supabase is not connected yet.');
 
-  const { data, error } = await supabase.rpc('get_regular_booking_availability', {
+  const args = {
     p_booking_date: bookingDate,
     p_buffer_minutes: bufferMinutes,
     p_excluded_booking_id: excludedBookingId ?? null,
     p_windows: windows.map(({ id, startTime, endTime }) => ({ id, start_time: startTime, end_time: endTime })),
-  });
+  };
+  const { data, error } = await (serviceId
+    ? supabase.rpc('get_service_regular_booking_availability', { ...args, p_service_id: serviceId })
+    : supabase.rpc('get_regular_booking_availability', args));
 
   if (error) throw error;
   return new Set(data as string[] | null);
@@ -73,10 +77,11 @@ export async function checkRegularBookingWindow(
   endTime: string,
   bufferMinutes: number,
   excludedBookingId?: string,
+  serviceId?: string,
 ) {
   try {
     const ids = await getAvailableRegularBookingWindowIds(
-      bookingDate, [{ id: 'requested', startTime, endTime }], bufferMinutes, excludedBookingId,
+      bookingDate, [{ id: 'requested', startTime, endTime }], bufferMinutes, excludedBookingId, serviceId,
     );
     return { success: ids.has('requested'), message: regularBookingUnavailableMessage };
   } catch {

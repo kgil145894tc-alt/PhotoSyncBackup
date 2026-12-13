@@ -22,13 +22,56 @@ export async function assignPhotographer(bookingId: string, photographerId: stri
   if (error) throw error;
 }
 
-export type PhotographerRosterEntry = { id: string; display_name: string; is_active: boolean };
+export type RegularPhotographerPosition = 'owner' | 'owners_brother';
+
+export const regularPhotographerPositions: Record<RegularPhotographerPosition, string> = {
+  owner: 'Studio owner',
+  owners_brother: "Owner’s brother",
+};
+
+export type PhotographerServiceSettings = {
+  service_id: string;
+  service_name: string;
+  eligible_photographer_ids: string[] | null;
+  default_photographer_id: string | null;
+};
+
+export async function getPhotographerServiceSettings(): Promise<PhotographerServiceSettings[]> {
+  if (!supabase) throw new Error('Supabase is unavailable.');
+  const { data, error } = await supabase.rpc('get_photographer_service_settings');
+  if (error) throw error;
+  return data ?? [];
+}
+
+export async function savePhotographerServiceSettings(serviceId: string, eligibleIds: string[], defaultId: string | null) {
+  if (!supabase) throw new Error('Supabase is unavailable.');
+  const { error } = await supabase.rpc('set_photographer_service_settings', {
+    p_service_id: serviceId, p_photographer_ids: eligibleIds, p_default_id: defaultId,
+  });
+  if (error) throw error;
+}
+
+export async function setRegularPhotographerPosition(id: string, position: RegularPhotographerPosition | null) {
+  if (!supabase) throw new Error('Supabase is unavailable.');
+  const { error } = await supabase.rpc('set_regular_photographer_position', {
+    p_photographer_id: id, p_position: position,
+  });
+  if (error?.code === '23505') throw new Error('This regular photographer position is already filled.');
+  if (error?.code === '23514') throw new Error('Only the studio owner and the owner’s brother may be designated.');
+  if (error) throw error;
+}
+
+export type PhotographerRosterEntry = { id: string; display_name: string; is_active: boolean; regular_position?: RegularPhotographerPosition | null };
 
 export async function getPhotographerRoster(): Promise<PhotographerRosterEntry[]> {
   if (!supabase) throw new Error('Supabase is unavailable.');
-  const { data, error } = await supabase.from('photographers').select('id, display_name, is_active').order('display_name');
-  if (error) throw error;
-  return data ?? [];
+  const { data, error } = await supabase.from('photographers').select('id, display_name, is_active, regular_position').order('display_name');
+  if (!error) return data ?? [];
+  if (error.code !== '42703' || !error.message.includes('regular_position')) throw error;
+
+  const legacyRoster = await supabase.from('photographers').select('id, display_name, is_active').order('display_name');
+  if (legacyRoster.error) throw legacyRoster.error;
+  return legacyRoster.data ?? [];
 }
 
 export async function updatePhotographer(id: string, changes: { display_name: string } | { is_active: boolean }) {

@@ -32,7 +32,10 @@
     "docs/supabase-regular-booking-capacity.sql",
     "docs/supabase-client-import.sql",
     "docs/supabase-client-contacts.sql",
-    "docs/supabase-roster-management.sql"
+    "docs/supabase-roster-management.sql",
+    "docs/supabase-photographer-service-settings.sql",
+    "docs/supabase-event-team-additional-members.sql",
+    "docs/supabase-client-management.sql"
   ],
   "excluded": {
     "docs/supabase-catalog-legacy-deletions.sql": "Historical recovery must never be included in a fresh bootstrap",

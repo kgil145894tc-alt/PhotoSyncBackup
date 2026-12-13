@@ -90,6 +90,7 @@ export async function submitBookingRequest(): Promise<SubmitBookingResult> {
 
   const slotAvailability = await checkSlotAvailability({
     isRegular: confirmedPackage.serviceCategory === 'regular',
+    serviceId: confirmedPackage.serviceId,
     bufferMinutes: serviceRules.bufferMinutes,
     bookingDate: schedule.bookingDate,
     endTime: schedule.endTime,
@@ -229,12 +230,14 @@ function getDraftValidationMessage(draft: ReturnType<typeof getBookingDraft>) {
 
 async function checkSlotAvailability({
   isRegular,
+  serviceId,
   bufferMinutes,
   bookingDate,
   endTime,
   startTime,
 }: {
   isRegular: boolean;
+  serviceId: string;
   bufferMinutes: number;
   bookingDate: string;
   endTime: string;
@@ -308,7 +311,7 @@ async function checkSlotAvailability({
   }
 
   if (isRegular) {
-    const result = await checkRegularBookingWindow(bookingDate, startTime, endTime, bufferMinutes);
+    const result = await checkRegularBookingWindow(bookingDate, startTime, endTime, bufferMinutes, undefined, serviceId);
     if (!result.success) return result;
   }
 

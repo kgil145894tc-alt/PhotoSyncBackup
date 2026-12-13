@@ -1,6 +1,6 @@
 export const clientImportColumns = ['email', 'full_name', 'phone', 'username'] as const;
 export const clientImportRowLimit = 200;
-export const clientImportFileLimit = 512 * 1024;
+export const clientImportFileLimit = 5 * 1024 * 1024;
 
 type ClientImportValues = Record<(typeof clientImportColumns)[number], string>;
 type SourceRow = { cells: unknown[]; rowNumber: number; reason?: string };

@@ -10,8 +10,7 @@ import Svg, { Circle, Path } from 'react-native-svg';
 
 import { showAppAlert } from '@/components/app-alert';
 import { AdminBrandHeader } from '@/components/admin-brand-header';
-import { PhotographerRoster } from '@/components/photographer-roster';
-import { EventTeamManagement } from '@/components/event-team-management';
+import { ServicePhotographerSettings } from '@/components/service-photographer-settings';
 import { useAdminServiceCatalog } from '@/hooks/use-admin-service-catalog';
 import { useMountedRef } from '@/hooks/use-mounted-ref';
 import {
@@ -54,8 +53,7 @@ function PhotographerServicesContent({ catalog }: { catalog: ReturnType<typeof u
   const [editingService, setEditingService] = useState<ServiceCatalogItem | null>(null);
   const [isPackageFormVisible, setIsPackageFormVisible] = useState(false);
   const [isServiceFormVisible, setIsServiceFormVisible] = useState(false);
-  const [showEventRoster, setShowEventRoster] = useState(false);
-  const [showPhotographerRoster, setShowPhotographerRoster] = useState(false);
+  const [openEligibilityServiceId, setOpenEligibilityServiceId] = useState<string | null>(null);
   const [isDeletingPackage, setIsDeletingPackage] = useState(false);
   const [isDeletingService, setIsDeletingService] = useState(false);
   const [pendingDeletePackage, setPendingDeletePackage] = useState<PackageCatalogItem | null>(null);
@@ -191,16 +189,6 @@ function PhotographerServicesContent({ catalog }: { catalog: ReturnType<typeof u
             </View>) : (<View style={styles.servicesCategoryIntro}>
               <Text style={styles.servicesCategoryTitle}>Services</Text>
               <Text style={styles.servicesCategorySubtitle}>Manage your service categories and packages.</Text>
-              <Pressable accessibilityRole="button" accessibilityState={{ expanded: showEventRoster }}
-                onPress={() => setShowEventRoster((visible) => !visible)}>
-                <Text style={formStyles.label}>{showEventRoster ? 'Hide Event Teams' : 'Manage Event Teams'}</Text>
-              </Pressable>
-              {showEventRoster ? <EventTeamManagement /> : null}
-              <Pressable accessibilityRole="button" accessibilityState={{ expanded: showPhotographerRoster }}
-                onPress={() => setShowPhotographerRoster((visible) => !visible)}>
-                <Text style={formStyles.label}>{showPhotographerRoster ? 'Hide Photographer Roster' : 'Manage Photographer Roster'}</Text>
-              </Pressable>
-              {showPhotographerRoster ? <PhotographerRoster /> : null}
               <Pressable
                 accessibilityLabel="Add service category"
                 accessibilityRole="button"
@@ -210,6 +198,19 @@ function PhotographerServicesContent({ catalog }: { catalog: ReturnType<typeof u
                 <Text style={styles.servicesCategoryAddText}>+ Add</Text>
               </Pressable>
             </View>)}
+            {activeView === 'packages' && selectedService?.serviceCategory === 'regular' ? (
+              <View style={formStyles.sectionCard}>
+                <Pressable accessibilityRole="button"
+                  accessibilityState={{ expanded: openEligibilityServiceId === selectedService.id }}
+                  onPress={() => setOpenEligibilityServiceId(openEligibilityServiceId === selectedService.id ? null : selectedService.id)}
+                  style={formStyles.categoryOption}>
+                  <Text style={formStyles.categoryText}>Photographer Eligibility</Text>
+                </Pressable>
+                {openEligibilityServiceId === selectedService.id ? (
+                  <ServicePhotographerSettings key={selectedService.id} serviceId={selectedService.id} />
+                ) : null}
+              </View>
+            ) : null}
             <View style={{ height: 16 }} />
             </>
           }

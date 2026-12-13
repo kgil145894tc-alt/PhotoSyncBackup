@@ -61,20 +61,21 @@ function useFocusedCalendarRead<T>(key: string, load: (force?: boolean) => Promi
     isLoading: current === null, refresh, retry };
 }
 
-export function useClientBookingCalendar({ month, date, durationMinutes, bufferMinutes, serviceCategory, excludedBookingId }: {
+export function useClientBookingCalendar({ month, date, durationMinutes, bufferMinutes, serviceCategory, serviceId, excludedBookingId }: {
   month: string;
   date: string;
   durationMinutes: number;
   bufferMinutes: number;
   serviceCategory?: ServiceCategory | null;
   excludedBookingId?: string;
+  serviceId?: string;
 }) {
   const loadMonth = useCallback(() => getCalendarDaySummaries(month, { throwOnError: true }), [month]);
   const loadSlotsForDate = useCallback((slotDate: string, forceSettings = false) => getClientBookableSlotsForDate({
-    date: slotDate, durationMinutes, bufferMinutes, throwOnError: true, forceSettings, serviceCategory, excludedBookingId,
-  }), [bufferMinutes, durationMinutes, excludedBookingId, serviceCategory]);
+    date: slotDate, durationMinutes, bufferMinutes, throwOnError: true, forceSettings, serviceCategory, serviceId, excludedBookingId,
+  }), [bufferMinutes, durationMinutes, excludedBookingId, serviceCategory, serviceId]);
   const loadSlots = useCallback((forceSettings = false) => loadSlotsForDate(date, forceSettings), [date, loadSlotsForDate]);
-  const slotKey = `${date}:${durationMinutes}:${bufferMinutes}:${serviceCategory ?? ""}:${excludedBookingId ?? ""}`;
+  const slotKey = `${date}:${durationMinutes}:${bufferMinutes}:${serviceCategory ?? ""}:${excludedBookingId ?? ""}:${serviceId ?? ""}`;
   const summaries = useFocusedCalendarRead(month, loadMonth, 'Couldn’t load the calendar. Please try again.');
   const slots = useFocusedCalendarRead(slotKey, loadSlots, 'Couldn’t check availability. Please try again.');
   return { daySummaries: summaries.items, monthError: summaries.error, retryMonth: summaries.retry,

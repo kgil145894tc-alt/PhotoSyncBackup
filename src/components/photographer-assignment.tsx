@@ -106,7 +106,7 @@ export function PhotographerAssignment({ bookingId }: { bookingId: string }) {
           style={[styles.option, selectedId === option.id && styles.selected]}>
           <Text style={styles.body}>{option.display_name}</Text>
           <Text style={styles.hint}>{option.available ? option.assigned ? 'Available · currently assigned' : 'Available' : 'Unavailable'}</Text>
-        </Pressable>) : <Text style={styles.hint}>Add your qualified photographers to the roster to get started.</Text>}
+        </Pressable>) : <Text style={styles.hint}>Set eligible photographers in Services.</Text>}
         {options?.length && !options.some((option) => option.available)
           ? <Text accessibilityRole="alert" style={styles.hint}>No photographers are available for this booking time.</Text> : null}
         {options?.length ? <Pressable accessibilityRole="button" disabled={busy || !selected || selected.assigned}
@@ -114,6 +114,7 @@ export function PhotographerAssignment({ bookingId }: { bookingId: string }) {
           <Text style={styles.buttonText}>Save Assignment</Text>
         </Pressable> : null}
         {adding ? <>
+          <Text style={styles.hint}>Designate the photographer’s position in Staff.</Text>
           <TextInput accessibilityLabel="Photographer name" editable={!busy} value={name} onChangeText={setName}
             maxLength={100} placeholder="Photographer name" placeholderTextColor={colors.muted} style={styles.option} />
           <Pressable accessibilityRole="button" disabled={busy || !name.trim()} onPress={addToRoster}

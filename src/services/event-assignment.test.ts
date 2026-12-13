@@ -16,6 +16,7 @@ import {
   assignEventTeam,
   getBookingEventAssignments,
   getEventRoster,
+  saveAdditionalEventTeamMember,
   saveEventPosition,
   setEventTeamActive,
 } from "./event-assignment";
@@ -95,7 +96,7 @@ describe("Event assignment service tests", () => {
   // -----------------------------------------
 
   it("gets event teams, personnel, and team members", async () => {
-    const teams = [{ id: "team-1", name: "Team 1", is_active: true }];
+    const teams = [{ id: "team-1", name: "Event Team 1", is_active: true }];
 
     const people = [{ id: "person-1", display_name: "Alex", is_active: true }];
 
@@ -115,7 +116,7 @@ describe("Event assignment service tests", () => {
     const result = await getEventRoster();
 
     expect(result).toEqual({
-      teams,
+      teams: [{ ...teams[0], name: "Event Team" }],
       people,
       members,
     });
@@ -172,6 +173,20 @@ describe("Event assignment service tests", () => {
   // -----------------------------------------
   // SAVE EVENT PERSONNEL
   // -----------------------------------------
+
+  it("adds an additional member through the administrator RPC", async () => {
+    rpc.mockResolvedValue({ error: null });
+    await saveAdditionalEventTeamMember("team-1", null, "Alex", "videographer");
+    expect(rpc).toHaveBeenCalledWith("save_additional_event_team_member", {
+      p_team_id: "team-1", p_person_id: null, p_display_name: "Alex", p_role: "videographer",
+    });
+  });
+
+  it("reports duplicate names when adding a team member", async () => {
+    rpc.mockResolvedValue({ error: { code: "23505" } });
+    await expect(saveAdditionalEventTeamMember("team-1", null, "Alex", "videographer"))
+      .rejects.toThrow("A team member with that name already exists.");
+  });
 
   it("saves event personnel information", async () => {
     const query = createQuery();

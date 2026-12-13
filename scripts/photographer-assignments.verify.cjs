@@ -282,6 +282,41 @@ async function main() {
     assert.equal(currentMembers.find((x) => x.person_id === roster[1].id).role,roles[0]);
     assert.deepEqual((await db.query('select booking_id,role from public.booking_event_member_reservations where person_id=$1 and booking_id=any($2::uuid[]) order by booking_id',
       [roster[0].id,[blockedEvent,nextEvent]])).rows,[{booking_id:blockedEvent,role:roles[0]},{booking_id:nextEvent,role:roles[1]}]);
+    await db.exec(migration('supabase-event-team-additional-members.sql'));
+    assert.deepEqual((await db.query('select id,name from public.event_teams')).rows, [{ id: team, name: 'Event Team' }]);
+    const saveExtra = (personId, name, role) => db.query(
+      'select public.save_additional_event_team_member($1,$2,$3,$4)', [team,personId,name,role]);
+    await runAs(client);
+    await assert.rejects(() => saveExtra(null, 'Additional Member', roles[0]), { code: '42501' });
+    await runAs(admin);
+    await saveExtra(null, 'Additional Member', roles[0]);
+    await assert.rejects(() => saveExtra(null, 'additional member', roles[0]), { code: '23505' });
+    await assert.rejects(() => saveExtra(null, 'New Secretary', roles[0]), { code: '22023' });
+    const extra = (await db.query(`select p.id from public.event_personnel p join public.event_team_members m
+      on m.person_id=p.id where m.team_id=$1 and not m.is_required_position`,[team])).rows[0].id;
+    await saveExtra(extra, null, roles[1]);
+    await assert.rejects(() => saveExtra(roster[0].id, null, roles[1]), { code: '22023' });
+    await swap(roster[0].id,roles[0]);
+    await db.exec('reset role');
+    const extraEvent = '00000000-0000-4000-8002-000000001003';
+    const coreEvent = '00000000-0000-4000-8002-000000001004';
+    await categorizedBooking(extraEvent,eventService,'2028-02-07','08:00','16:00');
+    await categorizedBooking(coreEvent,eventService,'2028-02-08','08:00','16:00');
+    await runAs(admin);
+    await confirm(extraEvent);
+    await db.query('update public.event_personnel set is_active=false where id=$1', [extra]);
+    await confirm(coreEvent);
+    await db.exec('reset role');
+    const savedRosterCount = async (id) => (await db.query(
+      'select count(*)::int as n from public.booking_event_member_reservations where booking_id=$1', [id])).rows[0].n;
+    assert.equal(await savedRosterCount(nextEvent), 5);
+    assert.equal(await savedRosterCount(extraEvent), 6);
+    assert.equal(await savedRosterCount(coreEvent), 5);
+    assert.deepEqual((await db.query('select display_name,role from public.booking_event_member_reservations where booking_id=$1 and person_id=$2',
+      [extraEvent,extra])).rows, [{ display_name: 'Additional Member', role: roles[1] }]);
+    assert.equal((await db.query('select team_name from public.booking_event_assignments where booking_id=$1', [nextEvent])).rows[0].team_name, 'Event Team 1');
+    assert.equal((await db.query('select team_name from public.booking_event_assignments where booking_id=$1', [extraEvent])).rows[0].team_name, 'Event Team');
+    console.log('PASS: administrators can add extra event members, with preserved snapshots and active-member reservations.');
     console.log('PASS: roster permissions, qualification, activation, role swaps, and preserved booking snapshots.');
     console.log('PASS: single unnamed five-position team, separate regular assignment, complete immutable snapshots, team conflicts, inactive and incomplete fallback, release, and notifications.');
   } finally {

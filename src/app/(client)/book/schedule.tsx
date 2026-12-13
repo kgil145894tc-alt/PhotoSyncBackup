@@ -71,7 +71,7 @@ export default function BookingScheduleScreen() {
   const [openSlotKey, setOpenSlotKey] = useState<string | null>(null);
   const calendar = useClientBookingCalendar({ month: calendarMonth, date: selectedDate,
     durationMinutes: requiredDurationMinutes, bufferMinutes, serviceCategory: selectedPackage.serviceCategory,
-    excludedBookingId: isRescheduleMode ? bookingId : undefined });
+    serviceId: selectedPackage.serviceId, excludedBookingId: isRescheduleMode ? bookingId : undefined });
   const { daySummaries, loadSlotsForDate, timeSlots } = calendar;
   const [nextDateNotice, setNextDateNotice] = useState<NextDateNotice | null>(null);
   const timeSelectionKey = `${selectedPackage.id}:${calendar.slotKey}`;

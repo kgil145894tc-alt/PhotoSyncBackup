@@ -1,0 +1,21 @@
+﻿email,full_name,phone,username
+,Luna Mae Alonzo,(+63) 000 000 0101,luna.alonzo
+photosync.invalid.emptyname@example.com,,(+63) 000 000 0102,lina.pascual
+photosync.invalid.spacename@example.com,"   ",(+63) 000 000 0103,alden.santos
+photosync.invalid.noat.example.com,Mara Isabel Solis,(+63) 000 000 0104,mara.solis
+photosync.invalid.nosuffix@example,Luis Adrian Santiago,(+63) 000 000 0105,luis.santiago
+photosync.invalid.with space@example.com,Pia Marie Santos,(+63) 000 000 0106,pia.santos
+test@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.dddddddddddddddddddddddddddddddddddddddddddddd.example.com,Karla Sofia Legaspi,(+63) 000 000 0107,karla.legaspi
+photosync.invalid.shared@example.com,Bela Louise Ramos,(+63) 000 000 0108,bela.ramos
+PHOTOSYNC.INVALID.SHARED@EXAMPLE.COM,Neil Anton Robles,(+63) 000 000 0109,neil.robles
+photosync.invalid.user1@example.com,Trisha Mae Salazar,(+63) 000 000 0110,test.shared
+photosync.invalid.user2@example.com,Renzo Miguel Flores,(+63) 000 000 0111,TEST.SHARED
+photosync.invalid.shortuser@example.com,Alyssa Marie De Leon,(+63) 000 000 0112,al
+photosync.invalid.longuser@example.com,Nina Joy Castillo,(+63) 000 000 0113,uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu
+photosync.invalid.userwithspace@example.com,Elena Rose Lacsamana,(+63) 000 000 0114,elena rose
+photosync.invalid.userwithhyphen@example.com,Miko Emil Del Rosario,(+63) 000 000 0115,miko-rosario
+photosync.invalid.longphone@example.com,Andrea Joy Manalo,(+63) 000 000 0000 ext 000000000000000000,andrea.manalo
+photosync.invalid.longname@example.com,Maria Isabel Villanueva Reyes Maria Isabel Villanueva Reyes Maria Isabel Villanueva Reyes Maria Isabel Villanueva Reyes Maria Isabel Villanueva Reyes a,(+63) 000 000 0117,maria.longname
+,,,
+photosync.invalid.unmatched@example.com,Sofia Elise Cruz,(+63) 000 000 0119,sofia.cruz
+photosync.invalid.unmatched.optional@example.com,Julius Leo Navarro,,

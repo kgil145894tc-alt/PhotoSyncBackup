@@ -180,6 +180,7 @@ export async function getClientBookableSlotsForDate({
   durationMinutes,
   excludedBookingId,
   serviceCategory,
+  serviceId,
   throwOnError = false,
   forceSettings = false,
 }: {
@@ -188,6 +189,7 @@ export async function getClientBookableSlotsForDate({
   durationMinutes: number;
   excludedBookingId?: string;
   serviceCategory?: ServiceCategory | null;
+  serviceId?: string;
   throwOnError?: boolean;
   forceSettings?: boolean;
 }): Promise<CalendarTimeSlot[]> {
@@ -243,7 +245,7 @@ export async function getClientBookableSlotsForDate({
   if (!isRegular) return slots;
 
   try {
-    const availableIds = await getAvailableRegularBookingWindowIds(date, slots, requiredBuffer, excludedBookingId);
+    const availableIds = await getAvailableRegularBookingWindowIds(date, slots, requiredBuffer, excludedBookingId, serviceId);
     return slots.filter((slot) => availableIds.has(slot.id));
   } catch (error) {
     if (throwOnError) throw error;

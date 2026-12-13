@@ -133,7 +133,13 @@ export default function PhotographerDashboardScreen() {
 
         <Pressable accessibilityRole="button" onPress={() => router.push('/photographer/clients')}
           style={styles.adminDashboardViewAllButton}>
-          <Text style={styles.adminDashboardViewAllText}>Import Clients</Text>
+          <Text style={styles.adminDashboardViewAllText}>Client Management</Text>
+        </Pressable>
+
+        <Pressable accessibilityRole="button"
+          onPress={() => router.push('/photographer/staff')}
+          style={styles.adminDashboardViewAllButton}>
+          <Text style={styles.adminDashboardViewAllText}>Manage Staff</Text>
         </Pressable>
 
         {notificationError ? <Text accessibilityRole="alert" style={styles.adminRequestsEmptyText}>{notificationError}</Text> : null}

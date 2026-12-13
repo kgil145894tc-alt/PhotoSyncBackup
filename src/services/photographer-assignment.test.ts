@@ -16,6 +16,7 @@ import {
   getBookingPhotographerNames,
   getPhotographerErrorCode,
   getPhotographerOptions,
+  getPhotographerRoster,
 } from "@/services/photographer-assignment";
 
 describe("Photographer assignment service tests", () => {
@@ -113,6 +114,39 @@ describe("Photographer assignment service tests", () => {
     await expect(
       assignPhotographer("booking-1", "photographer-1"),
     ).rejects.toBe(error);
+  });
+
+  it("loads the roster and preserves position data when the column exists", async () => {
+    const rows = [{ id: "photographer-1", display_name: "Owner", is_active: true, regular_position: null }];
+    const order = vi.fn().mockResolvedValue({ data: rows, error: null });
+    const select = vi.fn().mockReturnValue({ order });
+    supabaseState.current.from.mockReturnValue({ select });
+
+    await expect(getPhotographerRoster()).resolves.toEqual(rows);
+    expect(select).toHaveBeenCalledExactlyOnceWith("id, display_name, is_active, regular_position");
+  });
+
+  it("loads real roster records without position data when the column is missing", async () => {
+    const rows = [{ id: "photographer-1", display_name: "Owner", is_active: true }];
+    const order = vi.fn()
+      .mockResolvedValueOnce({ data: null, error: { code: "42703", message: "column photographers.regular_position does not exist" } })
+      .mockResolvedValueOnce({ data: rows, error: null });
+    const select = vi.fn().mockReturnValue({ order });
+    supabaseState.current.from.mockReturnValue({ select });
+
+    await expect(getPhotographerRoster()).resolves.toEqual(rows);
+    expect(select).toHaveBeenNthCalledWith(2, "id, display_name, is_active");
+    expect(order).toHaveBeenNthCalledWith(2, "display_name");
+  });
+
+  it("preserves authorization errors when loading the roster", async () => {
+    const error = { code: "42501", message: "permission denied for table photographers" };
+    const order = vi.fn().mockResolvedValue({ data: null, error });
+    const select = vi.fn().mockReturnValue({ order });
+    supabaseState.current.from.mockReturnValue({ select });
+
+    await expect(getPhotographerRoster()).rejects.toBe(error);
+    expect(select).toHaveBeenCalledTimes(1);
   });
 
   it("rejects adding a photographer when Supabase is unavailable", async () => {

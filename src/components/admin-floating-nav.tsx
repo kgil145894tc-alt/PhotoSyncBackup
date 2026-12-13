@@ -69,6 +69,10 @@ function AdminTabIcon({ name, color }: { name: TabIconName; color: string }) {
         <Path d="M7 3V7M17 3V7M3 10H21M8 14H9M15 14H16M8 17H9" /></>
       : name === 'services' ? <><Rect x={3} y={6} width={18} height={15} rx={3} />
         <Path d="M8 6V3H16V6M3 12H21M10 12V15H14V12" /></>
+      : name === 'staff' ? <><Circle cx={9} cy={8} r={3} />
+        <Path d="M3 20v-2a6 6 0 0 1 12 0v2M15 5a3 3 0 0 1 0 6m2 3a5 5 0 0 1 4 5v1" /></>
+      : name === 'clients' ? <><Rect x={3} y={4} width={18} height={16} rx={3} />
+        <Circle cx={9} cy={10} r={2} /><Path d="M6 16a3 3 0 0 1 6 0m3-6h3m-3 4h3" /></>
       : <><Circle cx={12} cy={8} r={4} /><Path d="M4 21V19C4 15.7 7.6 14 12 14S20 15.7 20 19V21" /></>}
   </Svg>;
 }

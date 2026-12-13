@@ -281,7 +281,11 @@ function screenHarness(initialCatalog, mutations = {}) {
   const jsx = (type, props, key) => ({ type, props, key });
   const { default: Screen } = loadModule('src/app/photographer/services.tsx', {
     'react/jsx-runtime': { jsx, jsxs: jsx },
-    react: { useEffect: (effect) => effects.push(effect), useState: (initial) => {
+    react: { useEffect: (effect) => effects.push(effect), useRef: (initial) => {
+      const stateIndex = index++;
+      if (!(stateIndex in states)) states[stateIndex] = { current: initial };
+      return states[stateIndex];
+    }, useState: (initial) => {
       const stateIndex = index++;
       if (!(stateIndex in states)) states[stateIndex] = typeof initial === 'function' ? initial() : initial;
       return [states[stateIndex], (value) => { updates++; states[stateIndex] = typeof value === 'function' ? value(states[stateIndex]) : value; }];
@@ -290,6 +294,8 @@ function screenHarness(initialCatalog, mutations = {}) {
     'react-native': { View: 'View', Text: 'Text', Pressable: 'Pressable', ScrollView: 'ScrollView', FlatList: 'FlatList', RefreshControl: 'RefreshControl' },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }, 'react-native-svg': {},
     '@/components/app-alert': { showAppAlert: (...args) => alerts.push(args) }, '@/components/admin-brand-header': {},
+    '@/components/service-photographer-settings': { ServicePhotographerSettings: 'ServicePhotographerSettings' },
+    '@/types/services': loadModule('src/types/services.ts', {}),
     '@/hooks/use-bottom-nav-height': { useBottomNavHeight: () => 70 },
     '@/hooks/use-client-nav-scroll': { useClientNavScroll: () => ({}) },
     '@/hooks/use-mounted-ref': { useMountedRef: () => mounted },
@@ -447,4 +453,17 @@ test('Delete completion after navigation makes no local state updates or alerts'
   await request;
   assert.equal(harness.updateCount(), updateCount);
   assert.equal(harness.alerts.length, 0);
+});
+
+test('Photographer eligibility opens inside the selected regular service', () => {
+  const service = { ...ready().services[0], serviceCategory: 'regular' };
+  const harness = screenHarness({ ...ready(), services: [service] });
+  const overview = harness.render().nodes;
+  assert.doesNotMatch(text(overview), /Photographer Eligibility/);
+  overview.find((node) => node.props?.service?.id === service.id && node.props.onOpen).props.onOpen();
+  const detail = harness.render().nodes;
+  const toggle = detail.find((node) => node.type === 'Pressable' && node.props?.children?.props?.children === 'Photographer Eligibility');
+  toggle.props.onPress();
+  assert.ok(harness.render().nodes.some((node) =>
+    node.type === 'ServicePhotographerSettings' && node.props.serviceId === service.id));
 });

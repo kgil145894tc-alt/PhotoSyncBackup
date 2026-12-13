@@ -40,7 +40,7 @@ export function EventTeamAssignment({ bookingId, readOnly = false }: { bookingId
       setAssignment(values[bookingId] ?? null);
       setTeams(undefined);
     } catch {
-      setError('The team is unavailable or one of the five positions is inactive.');
+      setError('The team is unavailable or a required position is inactive.');
     } finally {
       setBusy(false);
     }
@@ -51,14 +51,14 @@ export function EventTeamAssignment({ bookingId, readOnly = false }: { bookingId
       <Text accessibilityRole="header" style={styles.label}>Event Team Assignment</Text>
       <Text style={styles.inputText}>{assignment === undefined ? (error ? 'Assignment unavailable' : 'Checking assignment…')
         : assignment?.name ?? (readOnly ? 'No event team was assigned.' : 'Awaiting Event Team Assignment.')}</Text>
-      {assignment?.members.map((member) => <Text key={member} style={styles.inputText}>{member}</Text>)}
+      {assignment?.members.map((member, index) => <Text key={`${member}-${index}`} style={styles.inputText}>{member}</Text>)}
       {error ? <Text accessibilityRole="alert" style={styles.label}>{error}</Text> : null}
       {!readOnly && !assignment ? (
         <Pressable accessibilityRole="button" disabled={busy} onPress={teams ? () => setTeams(undefined) : openTeams}>
           <Text style={styles.label}>{teams ? 'Close Team Options' : 'Assign Event Team'}</Text>
         </Pressable>
       ) : null}
-      {teams?.length === 0 ? <Text style={styles.inputText}>Check the team’s active status in Services → Manage Event Teams.</Text> : null}
+      {teams?.length === 0 ? <Text style={styles.inputText}>Check the team’s active status in Staff → Event Team.</Text> : null}
       {teams?.map((team) => (
         <Pressable key={team.id} accessibilityRole="button" disabled={busy} onPress={() => void selectTeam(team.id)}>
           <Text style={styles.inputText}>{team.name}</Text>
