@@ -476,3 +476,70 @@ test('Minimum notice and month boundaries stay consistent, including short month
   assert.equal(optionIds(notice)[0], '2026-10-10-9');
   assert.equal(findButton(notice, 'October 9, 2026').props.disabled, true);
 });
+
+const wholeDayEvent = { id: 'event', serviceCategory: 'large_event', durationMinutes: 480, bufferMinutes: 30 };
+
+test('A large event skips consecutive unavailable dates and opens the next month without selecting a time', async () => {
+  const f = await initial({
+    now: '2026-10-29T02:00:00Z',
+    package: wholeDayEvent,
+    loadSlots: ({ date, bufferMinutes }) => {
+      assert.equal(bufferMinutes, 30);
+      return date < '2026-11-01' ? [] : slotsFor(date, 480);
+    },
+  });
+  assert.deepEqual(readKeys(f).slice(0, 4), ['month:2026-10', 'day:2026-10-30', 'day:2026-10-31', 'day:2026-11-01']);
+  assert.ok(readKeys(f).includes('month:2026-11'));
+  assert.match(f.text, /Moved to the next available date/);
+  assert.deepEqual(optionIds(f), ['2026-11-01-9', '2026-11-01-11']);
+  assert.equal(selectedId(f), undefined);
+  assert.equal(findButton(f, 'Continue').props.disabled, true);
+  assert.deepEqual(f.state.schedules, []);
+});
+
+test('A late automatic date result cannot override a date chosen by the client', async () => {
+  const pending = deferred();
+  const f = await initial({
+    package: wholeDayEvent,
+    loadSlots: ({ date }) => date === '2026-10-08' ? [] :
+      date === '2026-10-09' ? pending.promise : slotsFor(date, 480),
+  });
+  assert.match(f.text, /Checking the next available date/);
+  const dateButton = f.nodes.find((node) => node.type === 'Pressable' &&
+    node.props.accessibilityLabel?.includes('October 12'));
+  dateButton.props.onPress();
+  f.render();
+  await f.settle();
+  pending.resolve(slotsFor('2026-10-09', 480));
+  await f.settle();
+  assert.deepEqual(optionIds(f), ['2026-10-12-9', '2026-10-12-11']);
+  assert.doesNotMatch(f.text, /Moved to the next available date/);
+});
+
+test('An unavailable date search stops after two weeks and keeps the calendar usable', async () => {
+  const f = await initial({ package: wholeDayEvent, loadSlots: () => [] });
+  assert.equal(f.state.calls.filter(([kind]) => kind === 'day').length, 15);
+  assert.match(f.text, /No available times in the next[ ]+14[ ]+days/);
+  assert.equal(findButton(f, 'Next month').props.disabled, false);
+});
+
+test('An availability error pauses automatic date selection until retry', async () => {
+  let failed = false;
+  const f = await initial({
+    package: wholeDayEvent,
+    loadSlots: ({ date }) => {
+      if (date === '2026-10-08') return [];
+      if (!failed) {
+        failed = true;
+        throw new Error('Offline');
+      }
+      return slotsFor(date, 480);
+    },
+  });
+  assert.match(f.text, /Couldn’t check later dates/);
+  assert.deepEqual(optionIds(f), []);
+  findButton(f, 'Try again').props.onPress();
+  f.render();
+  await f.settle();
+  assert.deepEqual(optionIds(f), ['2026-10-09-9', '2026-10-09-11']);
+});

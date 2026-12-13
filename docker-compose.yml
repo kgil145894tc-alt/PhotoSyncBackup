@@ -1,0 +1,9 @@
+services:
+  photosync-web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: photosync-web
+    ports:
+      - "8081:80"
+    restart: unless-stopped

@@ -22,9 +22,33 @@ export async function assignPhotographer(bookingId: string, photographerId: stri
   if (error) throw error;
 }
 
+export type PhotographerRosterEntry = { id: string; display_name: string; is_active: boolean };
+
+export async function getPhotographerRoster(): Promise<PhotographerRosterEntry[]> {
+  if (!supabase) throw new Error('Supabase is unavailable.');
+  const { data, error } = await supabase.from('photographers').select('id, display_name, is_active').order('display_name');
+  if (error) throw error;
+  return data ?? [];
+}
+
+export async function updatePhotographer(id: string, changes: { display_name: string } | { is_active: boolean }) {
+  if (!supabase) throw new Error('Supabase is unavailable.');
+  const fields = 'display_name' in changes ? { display_name: photographerName(changes.display_name) } : changes;
+  const { error } = await supabase.from('photographers').update(fields).eq('id', id).select('id').single();
+  if (error?.code === '23514') throw new Error('Secretaries cannot be activated on a photographer roster.');
+  if (error) throw error;
+}
+
+function photographerName(name: string) {
+  const value = name.trim();
+  if (!value || value.length > 100) throw new Error('Enter a photographer name of 1 to 100 characters.');
+  if (/\bsecretary\b/i.test(value)) throw new Error('The secretary is not part of the photographer roster.');
+  return value;
+}
+
 export async function addPhotographer(name: string) {
   if (!supabase) throw new Error('Supabase is unavailable.');
-  const { error } = await supabase.from('photographers').insert({ display_name: name.trim() });
+  const { error } = await supabase.from('photographers').insert({ display_name: photographerName(name) });
   if (error) throw error;
 }
 

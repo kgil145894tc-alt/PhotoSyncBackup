@@ -101,7 +101,9 @@ async function main() {
       create schema auth; create schema storage; create schema realtime;
       grant usage on schema auth, storage, realtime, public to anon, authenticated, service_role;
       alter default privileges in schema public grant execute on functions to anon,authenticated,service_role;
-      create table auth.users(id uuid primary key,email text,raw_user_meta_data jsonb);
+      create table auth.users(id uuid primary key,email text,raw_user_meta_data jsonb,
+        email_confirmed_at timestamptz,confirmation_sent_at timestamptz);
+      create table auth.identities(user_id uuid references auth.users(id),provider text,identity_data jsonb);
       create table auth.sessions(id uuid primary key,user_id uuid references auth.users(id) on delete cascade,not_after timestamptz);
       create function auth.uid() returns uuid language sql stable as $$
         select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid;
@@ -261,6 +263,53 @@ async function main() {
     await asUser('', 'service_role');
     assert.equal((await db.query('select count(*)::int as n from public.notifications')).rows[0].n, 1);
     console.log('PASS: denied-by-default grants, private profiles/bookings, metadata role safety, catalog, booking page, reminders, push RPC, storage ownership/admin upload, and normal admin writes.');
+    await db.exec('reset role');
+    await db.query(`update public.services set service_category='regular', buffer_minutes=15, duration_minutes=60
+      where slug in ('portrait-photography','graduation-photography')`);
+    await db.query("insert into public.photographers(display_name) values ('Regular One'), ('Regular Two')");
+    const graduation = (await db.query(`insert into public.packages (service_id,name,price)
+      select id,'Capacity test graduation package',500 from public.services where slug='graduation-photography'
+      returning id as package_id, service_id`)).rows[0];
+    const [bookingDate] = (await db.query("select ((now() at time zone 'Asia/Manila')::date+21)::text as date")).rows;
+    const reserve = (user, service) => db.query(`insert into public.bookings
+      (client_id,service_id,package_id,booking_date,start_time,end_time)
+      values ($1,$2,$3,$4,'10:00','11:00') returning id`, [user,service.service_id,service.package_id,bookingDate.date]);
+    const windows = [
+      { id: 'same', start_time: '10:00', end_time: '11:00' },
+      { id: 'after buffer', start_time: '11:30', end_time: '12:30' },
+      { id: 'touching buffered booking', start_time: '11:15', end_time: '12:15' },
+    ];
+    const availability = async (exclude = null) => (await db.query(
+      'select public.get_regular_booking_availability($1,$2,15,$3) as slots',
+      [bookingDate.date, JSON.stringify(windows), exclude])).rows[0].slots;
+    await asUser(client);
+    await reserve(client, catalog);
+    await asUser(other);
+    assert.ok((await availability()).includes('same'));
+    await reserve(other, graduation);
+    const third = '55555555-5555-4555-8555-555555555555';
+    await db.exec('reset role');
+    await db.query("insert into auth.users(id,email,raw_user_meta_data) values ($1,'third-capacity@example.test','{}')", [third]);
+    await asUser(third);
+    assert.deepEqual(await availability(), ['after buffer']);
+    await assert.rejects(() => reserve(third, catalog), { code: '23P01', constraint: 'regular_booking_capacity' });
+    await asUser(admin);
+    const confirmed = (await db.query(`update public.bookings set status='confirmed'
+      where booking_date=$1 returning id`, [bookingDate.date])).rows;
+    assert.equal(confirmed.length, 2);
+    await db.exec('reset role');
+    assert.equal((await db.query(`select count(distinct photographer_id)::int as n
+      from public.booking_photographer_assignments where booking_id = any($1::uuid[])`,
+      [confirmed.map(({ id }) => id)])).rows[0].n, 2);
+    await asUser(third);
+    assert.deepEqual(await availability(), ['after buffer']);
+    await assert.rejects(() => availability(confirmed[0].id), { code: '42501' });
+    await assert.rejects(() => reserve(third, catalog), { code: '23P01', constraint: 'regular_booking_capacity' });
+    await asUser(admin);
+    await db.query("update public.bookings set status='cancelled' where id=$1", [confirmed[0].id]);
+    await asUser(third);
+    assert.ok((await availability()).includes('same'));
+    console.log('PASS: two regular services can share a start time and receive different photographers, a third is denied, buffers are enforced, and cancellation reopens capacity.');
     console.log('Offline bootstrap verification passed. Actual Supabase Auth/JWTs, Storage API, private Realtime connections, and devices still require staging tests.');
   } finally { await db.close(); }
 }

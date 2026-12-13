@@ -1,6 +1,6 @@
 import { supabase } from '@/lib/supabase';
 import { fallbackPortraitPackages } from '@/data/service-catalog';
-import { getActiveBookingSlotsForDate } from '@/services/booking-availability';
+import { checkRegularBookingWindow, getActiveBookingSlotsForDate, regularBookingUnavailableMessage } from '@/services/booking-availability';
 import { expirePastPendingBookings } from '@/services/booking-expiration';
 import { emitBookingsChanged } from '@/services/booking-events';
 import { createBookingStatusHistory } from '@/services/booking-status-history';
@@ -245,6 +245,7 @@ export async function rescheduleClientBooking(id: string, schedule: BookingSched
   }
 
   const availability = await checkRescheduleAvailability({
+    isRegular: booking.service_category === 'regular',
     bookingDate: schedule.bookingDate,
     bufferMinutes,
     endTime: schedule.endTime,
@@ -271,6 +272,9 @@ export async function rescheduleClientBooking(id: string, schedule: BookingSched
     .maybeSingle();
 
   if (error) {
+    if (error.code === '23P01' && booking.service_category === 'regular') {
+      return { message: regularBookingUnavailableMessage, success: false };
+    }
     return { message: error.message, success: false };
   }
 
@@ -304,18 +308,20 @@ export async function rescheduleClientBooking(id: string, schedule: BookingSched
 }
 
 async function checkRescheduleAvailability({
+  isRegular,
   bookingDate,
   bufferMinutes,
   endTime,
   excludedBookingId,
   startTime,
 }: {
+  isRegular: boolean;
   bookingDate: string;
   bufferMinutes: number;
   endTime: string;
   excludedBookingId: string;
   startTime: string;
-}) {
+}): Promise<{ success: boolean; message?: string }> {
   if (!supabase) {
     return { message: 'Supabase is not connected yet.', success: false };
   }
@@ -325,7 +331,7 @@ async function checkRescheduleAvailability({
     { data: unavailableSlots, error: unavailableSlotsError },
     { data: availableWindows, error: availableWindowsError },
   ] = await Promise.all([
-    getActiveBookingSlotsForDate(bookingDate, excludedBookingId),
+    isRegular ? null : getActiveBookingSlotsForDate(bookingDate, excludedBookingId),
     supabase
       .from('time_slots')
       .select('id, start_time, end_time')
@@ -340,7 +346,7 @@ async function checkRescheduleAvailability({
       .limit(100),
   ]);
 
-  if (!existingBookings.success) {
+  if (existingBookings && !existingBookings.success) {
     return { message: `We could not check if the selected time is still available: ${existingBookings.message}`, success: false };
   }
 
@@ -381,7 +387,12 @@ async function checkRescheduleAvailability({
     return { message: 'That time is outside the admin available time. Please choose another available slot.', success: false };
   }
 
-  const hasBookingConflict = existingBookings.slots.some((booking) =>
+  if (isRegular) {
+    const result = await checkRegularBookingWindow(bookingDate, startTime, endTime, bufferMinutes, excludedBookingId);
+    if (!result.success) return result;
+  }
+
+  const hasBookingConflict = existingBookings?.slots.some((booking) =>
     doIntervalsOverlap(selectedInterval, {
       end: getTimeMinutes(booking.end_time as string),
       start: getTimeMinutes(booking.start_time as string),

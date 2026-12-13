@@ -24,6 +24,8 @@ import { getStudioDateTime } from '@/services/calendar-date-guards';
 import { responsiveStyles as styles } from '@/styles/responsive.styles';
 import { type CalendarDaySummary, type CalendarTimeSlot } from '@/types/calendar';
 const weekDays = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
+const nextDateSearchDays = 14;
+type NextDateNotice = { key: string; kind: 'moved' | 'empty' | 'error' };
 const preferredTimePlaceholder = 'Select your preferred time';
 const webTimeSelect: CSSProperties = {
   width: '100%',
@@ -68,8 +70,10 @@ export default function BookingScheduleScreen() {
   const [preferredSlot, setPreferredSlot] = useState<{ key: string; id: string } | null>(null);
   const [openSlotKey, setOpenSlotKey] = useState<string | null>(null);
   const calendar = useClientBookingCalendar({ month: calendarMonth, date: selectedDate,
-    durationMinutes: requiredDurationMinutes, bufferMinutes });
-  const { daySummaries, timeSlots } = calendar;
+    durationMinutes: requiredDurationMinutes, bufferMinutes, serviceCategory: selectedPackage.serviceCategory,
+    excludedBookingId: isRescheduleMode ? bookingId : undefined });
+  const { daySummaries, loadSlotsForDate, timeSlots } = calendar;
+  const [nextDateNotice, setNextDateNotice] = useState<NextDateNotice | null>(null);
   const timeSelectionKey = `${selectedPackage.id}:${calendar.slotKey}`;
   const availableSlots = timeSlots.filter((slot) =>
     isClientSelectableSlot(slot, requiredDurationMinutes, maximumDurationMinutes));
@@ -96,6 +100,42 @@ export default function BookingScheduleScreen() {
     selectedDate,
     earliestBookableDate,
   );
+  const availabilityKey = [selectedPackage.id, requiredDurationMinutes, bufferMinutes, bookingId].join(':');
+  const noticeKey = availabilityKey + ':' + selectedDate;
+  const notice = nextDateNotice?.key === noticeKey ? nextDateNotice.kind : null;
+  const isLargeEvent = selectedPackage.serviceCategory === 'large_event';
+  const shouldFindNextDate = isLargeEvent && requiredDurationMinutes > 0 && isSelectedDateBookable &&
+    !isBusy && !calendar.isSlotsLoading && !calendar.slotsError && !availableSlots.length &&
+    notice !== 'empty' && notice !== 'error';
+
+  useFocusEffect(useCallback(() => {
+    if (!shouldFindNextDate || selection.version !== selectionVersion.current) return;
+    let cancelled = false;
+    const isCurrent = () => !cancelled && focused.current && selection.version === selectionVersion.current;
+    async function findNextDate() {
+      for (let offset = 1; offset <= nextDateSearchDays; offset += 1) {
+        if (!isCurrent()) return;
+        const date = addDaysToDateString(selectedDate, offset);
+        const slots = await loadSlotsForDate(date);
+        if (!isCurrent()) return;
+        if (slots.some((slot) => slot.status === 'available')) {
+          const version = ++selectionVersion.current;
+          setPreferredSlot(null);
+          setOpenSlotKey(null);
+          setNextDateNotice({ key: availabilityKey + ':' + date, kind: 'moved' });
+          setSelection({ month: getMonthPrefix(date), date, version });
+          return;
+        }
+      }
+      if (isCurrent()) setNextDateNotice({ key: noticeKey, kind: 'empty' });
+    }
+    void findNextDate().catch(() => {
+      if (isCurrent()) setNextDateNotice({ key: noticeKey, kind: 'error' });
+    });
+    return () => { cancelled = true; };
+  }, [availabilityKey, loadSlotsForDate, noticeKey,
+    selectedDate, selection.version, shouldFindNextDate]));
+
   const timePickerDisabled = isBusy || calendar.isSlotsLoading || Boolean(calendar.slotsError) ||
     !isSelectedDateBookable || availableSlots.length === 0;
   const timePickerOpen = !timePickerDisabled && openSlotKey === timeSelectionKey;
@@ -116,6 +156,7 @@ export default function BookingScheduleScreen() {
     const version = ++selectionVersion.current;
     setPreferredSlot(null);
     setOpenSlotKey(null);
+    setNextDateNotice(null);
     setSelection((current) => {
       const month = current.month < earliestMonth ? earliestMonth : current.month;
       const nextMonth = addMonthsToMonthPrefix(month, monthOffset);
@@ -256,7 +297,7 @@ export default function BookingScheduleScreen() {
                   selected={selected && !disabled && !unavailable}
                   onPress={() => {
                     if (acting.current || !focused.current || tooSoon || selected) return;
-                    if (unavailable) {
+                    if (unavailable && !isLargeEvent) {
                       showAppAlert(
                         'Date unavailable',
                         'The studio is unavailable on this date. Please choose another day.',
@@ -266,6 +307,7 @@ export default function BookingScheduleScreen() {
                     const version = ++selectionVersion.current;
                     setPreferredSlot(null);
                     setOpenSlotKey(null);
+                    setNextDateNotice(null);
                     setSelection({ month: getMonthPrefix(day.date), date: day.date, version });
                   }}
                   style={[
@@ -303,6 +345,23 @@ export default function BookingScheduleScreen() {
             <Text style={styles.label}>Try again</Text>
           </Pressable>
         </View>
+      ) : shouldFindNextDate ? (
+        <Text accessibilityLiveRegion="polite" style={styles.text}>Checking the next available date...</Text>
+      ) : notice === 'error' && !availableSlots.length ? (
+        <View style={styles.row}>
+          <Text accessibilityRole="alert" style={styles.text}>Couldn’t check later dates.</Text>
+          <Pressable accessibilityRole="button" onPress={() => setNextDateNotice(null)}>
+            <Text style={styles.label}>Try again</Text>
+          </Pressable>
+        </View>
+      ) : notice === 'empty' && !availableSlots.length ? (
+        <Text accessibilityLiveRegion="polite" style={styles.text}>
+          No available times in the next {nextDateSearchDays} days. Please choose a later date.
+        </Text>
+      ) : notice === 'moved' && availableSlots.length > 0 ? (
+        <Text accessibilityLiveRegion="polite" style={styles.text}>
+          Moved to the next available date. Please choose a preferred time.
+        </Text>
       ) : availableSlots.length === 0 || !isSelectedDateBookable ? (
         <Text accessibilityLiveRegion="polite" style={styles.text}>No available time slots for this date.</Text>
       ) : null}

@@ -1,5 +1,5 @@
 import { supabase } from '@/lib/supabase';
-import { getActiveBookingSlotsForDate } from '@/services/booking-availability';
+import { checkRegularBookingWindow, getActiveBookingSlotsForDate, regularBookingUnavailableMessage } from '@/services/booking-availability';
 import { emitBookingsChanged } from '@/services/booking-events';
 import { emitCatalogChanged } from '@/services/catalog-events';
 import { createBookingStatusHistory } from '@/services/booking-status-history';
@@ -89,6 +89,7 @@ export async function submitBookingRequest(): Promise<SubmitBookingResult> {
   }
 
   const slotAvailability = await checkSlotAvailability({
+    isRegular: confirmedPackage.serviceCategory === 'regular',
     bufferMinutes: serviceRules.bufferMinutes,
     bookingDate: schedule.bookingDate,
     endTime: schedule.endTime,
@@ -134,6 +135,9 @@ export async function submitBookingRequest(): Promise<SubmitBookingResult> {
     .single();
 
   if (bookingError) {
+    if (bookingError.code === '23P01' && confirmedPackage.serviceCategory === 'regular') {
+      return { message: regularBookingUnavailableMessage, success: false };
+    }
     if (bookingError.code === '23505') {
       if (bookingError.message.includes('one_active_booking_per_client')) {
         return {
@@ -224,11 +228,13 @@ function getDraftValidationMessage(draft: ReturnType<typeof getBookingDraft>) {
 }
 
 async function checkSlotAvailability({
+  isRegular,
   bufferMinutes,
   bookingDate,
   endTime,
   startTime,
 }: {
+  isRegular: boolean;
   bufferMinutes: number;
   bookingDate: string;
   endTime: string;
@@ -243,7 +249,7 @@ async function checkSlotAvailability({
     { data: unavailableSlots, error: unavailableSlotsError },
     { data: availableWindows, error: availableWindowsError },
   ] = await Promise.all([
-    getActiveBookingSlotsForDate(bookingDate),
+    isRegular ? null : getActiveBookingSlotsForDate(bookingDate),
     supabase
       .from('time_slots')
       .select('id, start_time, end_time')
@@ -258,7 +264,7 @@ async function checkSlotAvailability({
       .limit(100),
   ]);
 
-  if (!existingBookings.success) {
+  if (existingBookings && !existingBookings.success) {
     return { message: `We could not check if the selected time is still available: ${existingBookings.message}`, success: false };
   }
 
@@ -301,7 +307,12 @@ async function checkSlotAvailability({
     };
   }
 
-  const hasBookingConflict = existingBookings.slots.some((booking) =>
+  if (isRegular) {
+    const result = await checkRegularBookingWindow(bookingDate, startTime, endTime, bufferMinutes);
+    if (!result.success) return result;
+  }
+
+  const hasBookingConflict = existingBookings?.slots.some((booking) =>
     doIntervalsOverlap(selectedInterval, {
       end: getTimeMinutes(booking.end_time as string),
       start: getTimeMinutes(booking.start_time as string),

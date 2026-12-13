@@ -253,6 +253,7 @@ async function validateAdminConfirmationAvailability(id: string) {
   }
 
   return checkAdminConfirmationAvailability({
+    isRegular: booking.service_category === 'regular',
     bookingDate: booking.booking_date,
     bufferMinutes,
     endTime: booking.end_time,
@@ -262,12 +263,14 @@ async function validateAdminConfirmationAvailability(id: string) {
 }
 
 async function checkAdminConfirmationAvailability({
+  isRegular,
   bookingDate,
   bufferMinutes,
   endTime,
   excludedBookingId,
   startTime,
 }: {
+  isRegular: boolean;
   bookingDate: string;
   bufferMinutes: number;
   endTime: string;
@@ -283,7 +286,7 @@ async function checkAdminConfirmationAvailability({
     { data: unavailableSlots, error: unavailableSlotsError },
     { data: availableWindows, error: availableWindowsError },
   ] = await Promise.all([
-    supabase
+    isRegular ? { data: null, error: null } : supabase
       .from('bookings')
       .select('id, start_time, end_time')
       .eq('booking_date', bookingDate)

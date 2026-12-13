@@ -40,6 +40,14 @@ export async function setEventTeamActive(id: string, active: boolean) {
   if (error) throw error;
 }
 
+export async function swapEventTeamRoles(teamId: string, personId: string, targetRole: EventRole) {
+  if (!supabase) throw new Error('Supabase is unavailable.');
+  const { error } = await supabase.rpc('swap_event_team_roles', {
+    p_team_id: teamId, p_person_id: personId, p_target_role: targetRole,
+  });
+  if (error) throw error;
+}
+
 export async function assignEventTeam(bookingId: string, teamId: string) {
   if (!supabase) throw new Error('Supabase is unavailable.');
   const { error } = await supabase.rpc('assign_booking_event_team', { p_booking_id: bookingId, p_team_id: teamId });

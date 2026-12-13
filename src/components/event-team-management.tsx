@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
 
-import { getEventRoster, saveEventPosition, setEventTeamActive, type EventPerson } from '@/services/event-assignment';
+import { getEventRoster, saveEventPosition, setEventTeamActive, swapEventTeamRoles, type EventPerson } from '@/services/event-assignment';
 import { serviceFormStyles as styles } from '@/styles/service-form.styles';
 import { eventPositionRoles, eventRoles, type EventRole } from '@/types/services';
 
@@ -48,7 +48,8 @@ export function EventTeamManagement() {
           {eventPositionRoles.map((role) => {
             const person = positions.get(role);
             return person ? (
-              <EventPosition key={person.id} person={person} role={role} busy={busy} save={save} />
+              <EventPosition key={person.id + role} person={person} role={role} busy={busy} save={save}
+                onSwap={(targetRole) => void save(() => swapEventTeamRoles(team.id, person.id, targetRole))} />
             ) : <Text key={role} style={styles.label}>{eventRoles[role]} · Position unavailable</Text>;
           })}
         </>
@@ -57,14 +58,16 @@ export function EventTeamManagement() {
   );
 }
 
-function EventPosition({ person, role, busy, save }: {
+function EventPosition({ person, role, busy, save, onSwap }: {
   person: EventPerson;
   role: EventRole;
   busy: boolean;
   save: (action: () => Promise<void>) => Promise<void>;
+  onSwap: (targetRole: EventRole) => void;
 }) {
   const [name, setName] = useState(person.display_name ?? '');
   const label = eventRoles[role];
+  const [changingRole, setChangingRole] = useState(false);
 
   return (
     <View style={styles.sectionCard}>
@@ -80,6 +83,15 @@ function EventPosition({ person, role, busy, save }: {
         onPress={() => void save(() => saveEventPosition(person.id, person.display_name ?? '', !person.is_active))}>
         <Text style={styles.label}>{person.is_active ? 'Active · Deactivate Position' : 'Inactive · Activate Position'}</Text>
       </Pressable>
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded: changingRole }} disabled={busy}
+        onPress={() => setChangingRole((value) => !value)}>
+        <Text style={styles.label}>{changingRole ? 'Cancel Role Change' : 'Change Role'}</Text>
+      </Pressable>
+      {changingRole ? eventPositionRoles.filter((target) => target !== role).map((target) => (
+        <Pressable key={target} accessibilityRole="button" disabled={busy} onPress={() => onSwap(target)}>
+          <Text style={styles.label}>Swap with {eventRoles[target]}</Text>
+        </Pressable>
+      )) : null}
     </View>
   );
 }

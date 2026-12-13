@@ -2908,4 +2908,654 @@ revoke insert, update, delete on public.event_team_members from authenticated;
 revoke all on function photographer_assignment_internal.required_team_positions(),
   photographer_assignment_internal.configure_event_service_positions() from public, anon, authenticated, service_role;
 
+-- docs/supabase-regular-booking-capacity.sql
+create or replace function photographer_assignment_internal.booking_window(
+  booking public.bookings
+) returns tsrange language sql stable set search_path = pg_catalog
+as $$
+  select tsrange(booking.booking_date + booking.start_time - margin,
+                 booking.booking_date + booking.end_time + margin, '[)')
+  from (select make_interval(mins => greatest(0, coalesce(
+    (select s.buffer_minutes from public.services s where s.id = booking.service_id), 0))) as margin) buffer;
+$$;
+
+create or replace function photographer_assignment_internal.regular_capacity_available(
+  p_date date, requested tsrange, excluded uuid
+) returns boolean language sql volatile set search_path = pg_catalog
+as $$
+  with conflicts as (
+    select b.service_category, p.id as photographer_id
+    from public.bookings b
+    left join public.booking_photographer_assignments a
+      on b.status = 'confirmed' and a.booking_id = b.id and a.reserved_during is not null
+    left join public.photographers p on p.id = a.photographer_id and p.is_active
+    where b.booking_date = p_date and b.id is distinct from excluded
+      and b.status in ('pending', 'confirmed')
+      and requested && photographer_assignment_internal.booking_window(b)
+  )
+  select not exists (select from conflicts where service_category is distinct from 'regular')
+    and (select count(distinct photographer_id) + count(*) filter (where photographer_id is null)
+         from conflicts) < least(2, (select count(*) from public.photographers where is_active));
+$$;
+
+create or replace function public.get_regular_booking_availability(
+  p_booking_date date, p_windows jsonb, p_buffer_minutes integer, p_excluded_booking_id uuid default null
+) returns text[] language plpgsql security definer set search_path = pg_catalog
+as $$
+declare margin interval;
+begin
+  if auth.uid() is null or (p_excluded_booking_id is not null and not exists (
+    select from public.bookings b where b.id = p_excluded_booking_id
+      and (b.client_id = auth.uid() or public.is_admin())
+  )) then raise exception 'Booking access required' using errcode = '42501'; end if;
+  if jsonb_array_length(p_windows) > 100 then raise exception 'Too many time options' using errcode = '22023'; end if;
+  margin := make_interval(mins => least(1440, greatest(0, p_buffer_minutes)));
+  return array(
+    select w.id from jsonb_to_recordset(p_windows) as w(id text, start_time time, end_time time)
+    where case when w.start_time < w.end_time and w.end_time - w.start_time <= interval '2 hours'
+      then photographer_assignment_internal.regular_capacity_available(p_booking_date,
+        tsrange(p_booking_date + w.start_time - margin, p_booking_date + w.end_time + margin, '[)'),
+        p_excluded_booking_id)
+      else false end
+  );
+end;
+$$;
+
+create or replace function photographer_assignment_internal.guard_booking_capacity()
+returns trigger language plpgsql security definer set search_path = pg_catalog
+as $$
+declare requested tsrange;
+begin
+  if new.status not in ('pending', 'confirmed') then return new; end if;
+  if tg_op = 'UPDATE' then
+    if (old.booking_date, old.start_time, old.end_time, old.service_category)
+      is not distinct from (new.booking_date, new.start_time, new.end_time, new.service_category)
+      and old.status = new.status then
+      return new;
+    end if;
+  end if;
+  -- Match the advisory lock used by the existing client scheduling guard.
+  perform pg_advisory_xact_lock(72614, new.booking_date - date '2000-01-01');
+  -- A same-time confirmation already holds its place as a pending request.
+  if tg_op = 'UPDATE' and new.service_category = 'regular'
+    and old.status = 'pending' and new.status = 'confirmed'
+    and (old.booking_date, old.start_time, old.end_time, old.service_category)
+      is not distinct from (new.booking_date, new.start_time, new.end_time, new.service_category) then
+    return new;
+  end if;
+  requested := photographer_assignment_internal.booking_window(new);
+  if new.service_category = 'regular' then
+    if not photographer_assignment_internal.regular_capacity_available(new.booking_date, requested, new.id) then
+      raise exception 'Both regular booking places are unavailable for this time. Please choose another time.'
+        using errcode = '23P01', constraint = 'regular_booking_capacity';
+    end if;
+  elsif exists (select from public.bookings b
+    where b.booking_date = new.booking_date and b.id <> new.id and b.status in ('pending', 'confirmed')
+      and requested && photographer_assignment_internal.booking_window(b)) then
+    raise exception 'That time overlaps another booking' using errcode = '23P01';
+  end if;
+  return new;
+end;
+$$;
+
+-- The client write guard still verifies identity, service duration, and calendar closures.
+-- Move its booking-overlap check to the category-aware trigger, which sees the saved snapshot.
+do $$
+declare definition text := pg_get_functiondef('public.guard_client_booking_write()'::regprocedure);
+declare old_start text := 'if exists (select 1 from public.bookings b';
+declare old_end text := 'exists (select 1 from public.time_slots t';
+begin
+  if strpos(definition, 'if ' || old_end) > 0 then return; end if;
+  if strpos(definition, old_start) = 0 or strpos(definition, old_end) <= strpos(definition, old_start) then
+    raise exception 'Booking availability guard differs from the expected definition';
+  end if;
+  execute substring(definition for strpos(definition, old_start) - 1) || 'if '
+    || substring(definition from strpos(definition, old_end));
+end;
+$$;
+
+alter table public.bookings drop constraint if exists no_overlapping_confirmed_bookings;
+alter table public.bookings add constraint no_overlapping_confirmed_bookings
+  exclude using gist (tsrange(booking_date + start_time, booking_date + end_time, '[)') with &&)
+  where (status = 'confirmed' and service_category is distinct from 'regular');
+drop index if exists public.bookings_active_slot_key;
+create unique index bookings_active_slot_key on public.bookings (booking_date, start_time, end_time)
+  where status in ('pending', 'confirmed') and service_category is distinct from 'regular';
+create unique index if not exists bookings_regular_client_slot_key on public.bookings (client_id, booking_date, start_time, end_time)
+  where status in ('pending', 'confirmed') and service_category = 'regular';
+drop trigger if exists zz_guard_booking_capacity on public.bookings;
+create trigger zz_guard_booking_capacity before insert or update on public.bookings
+  for each row execute function photographer_assignment_internal.guard_booking_capacity();
+
+create or replace function photographer_assignment_internal.guard_regular_photographer_buffer()
+returns trigger language plpgsql security definer set search_path = pg_catalog
+as $$
+declare booking public.bookings%rowtype;
+begin
+  if new.reserved_during is null then return new; end if;
+  select * into strict booking from public.bookings b where b.id = new.booking_id;
+  if booking.service_category is distinct from 'regular' then return new; end if;
+  perform pg_advisory_xact_lock(72614, booking.booking_date - date '2000-01-01');
+  if exists (select from public.booking_photographer_assignments a join public.bookings b on b.id = a.booking_id
+    where b.booking_date = booking.booking_date and a.booking_id <> new.booking_id
+      and a.photographer_id = new.photographer_id and a.reserved_during is not null
+      and photographer_assignment_internal.booking_window(b) && photographer_assignment_internal.booking_window(booking)) then
+    raise exception 'Photographer is unavailable for the booking or its preparation time'
+      using errcode = '23P01', constraint = 'photographer_assignment_no_overlap';
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists guard_regular_photographer_buffer on public.booking_photographer_assignments;
+create trigger guard_regular_photographer_buffer before insert or update of photographer_id, reserved_during
+  on public.booking_photographer_assignments for each row
+  execute function photographer_assignment_internal.guard_regular_photographer_buffer();
+
+-- A backfill can hold the rotation row across several dates. Skip contested dates
+-- rather than waiting on a confirmation that may already hold the date lock.
+do $$
+declare definition text := pg_get_functiondef('photographer_assignment_internal.assign_next(public.bookings,uuid,boolean)'::regprocedure);
+declare anchor text := '  select last_photographer_id into strict last_id';
+begin
+  if strpos(definition, 'pg_try_advisory_xact_lock(72614') > 0 then return; end if;
+  if strpos(definition, anchor) = 0 then raise exception 'Unexpected round-robin function definition'; end if;
+  execute replace(definition, anchor,
+    '  if booking.service_category = ''regular'' and backfill
+        and not pg_try_advisory_xact_lock(72614, booking.booking_date - date ''2000-01-01'') then
+        return false;
+      end if;
+' || anchor);
+end;
+$$;
+
+revoke all on function photographer_assignment_internal.booking_window(public.bookings),
+  photographer_assignment_internal.regular_capacity_available(date,tsrange,uuid),
+  photographer_assignment_internal.guard_booking_capacity(),
+  photographer_assignment_internal.guard_regular_photographer_buffer()
+  from public, anon, authenticated, service_role;
+revoke all on function public.get_regular_booking_availability(date,jsonb,integer,uuid) from public, anon;
+grant execute on function public.get_regular_booking_availability(date,jsonb,integer,uuid) to authenticated;
+
+-- docs/supabase-client-import.sql
+create or replace function public.import_client_profiles(p_rows jsonb)
+returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog
+as $$
+declare
+  entry record;
+  matched record;
+  profile public.profiles%rowtype;
+  result jsonb := '[]'::jsonb;
+  email_key text;
+  name_value text;
+  phone_value text;
+  username_value text;
+  match_count integer;
+  target_id uuid;
+  canonical_email text;
+  protected_account boolean;
+  row_status text;
+  reason text;
+  violated_constraint text;
+begin
+  if auth.uid() is null or not public.is_admin(auth.uid()) then
+    raise exception 'Administrator access required' using errcode = '42501';
+  end if;
+  if jsonb_typeof(p_rows) is distinct from 'array' then
+    raise exception 'Expected an array of client rows' using errcode = '22023';
+  end if;
+  if jsonb_array_length(p_rows) > 200 or octet_length(p_rows::text) > 262144 then
+    raise exception 'Client import exceeds the batch limit' using errcode = '22023';
+  end if;
+
+  -- Serialize imports so two administrators receive consistent outcomes for the same profile.
+  perform pg_advisory_xact_lock(72615, 1);
+
+  for entry in
+    select value as item, count(*) over (partition by lower(btrim(value ->> 'email'))) as email_count
+    from jsonb_array_elements(p_rows) with ordinality
+    order by ordinality
+  loop
+    row_status := 'failed';
+    reason := null;
+    begin
+      if jsonb_typeof(entry.item) <> 'object' then
+        reason := 'Expected a client record.';
+      elsif entry.item - array['email', 'full_name', 'phone', 'username'] <> '{}'::jsonb then
+        reason := 'Only email, full_name, phone and username can be imported.';
+      elsif exists (
+        select from jsonb_each(entry.item) as field
+        where jsonb_typeof(field.value) not in ('null', 'string')
+      ) then
+        reason := 'Client fields must be text.';
+      else
+        email_key := lower(nullif(btrim(entry.item ->> 'email'), ''));
+        name_value := nullif(btrim(entry.item ->> 'full_name'), '');
+        phone_value := nullif(btrim(entry.item ->> 'phone'), '');
+        username_value := lower(nullif(btrim(entry.item ->> 'username'), ''));
+        case
+          when email_key is null or name_value is null then
+            reason := 'Email and full name are required.';
+          when length(email_key) > 254 or email_key ~ '[[:cntrl:]]' or email_key !~ '^[^[:space:]@]+@[^[:space:]@.]+([.][^[:space:]@.]+)+$' then
+            reason := 'Invalid email address.';
+          when entry.email_count > 1 then
+            reason := 'Duplicate email address in this file.';
+          when length(name_value) > 150 or name_value ~ '[[:cntrl:]]' then
+            reason := 'Full name must be 150 characters or fewer and contain no control characters.';
+          when phone_value is not null and (length(phone_value) > 40 or phone_value ~ '[[:cntrl:]]') then
+            reason := 'Phone must be 40 characters or fewer and contain no control characters.';
+          when username_value is not null and username_value !~ '^[a-z0-9._]{3,30}$' then
+            reason := 'Username must be 3–30 letters, numbers, periods or underscores.';
+          else
+            match_count := 0;
+            for matched in
+              select u.id, u.email,
+                coalesce(to_jsonb(u) -> 'raw_app_meta_data' ->> 'role', '') = 'admin' or
+                coalesce(to_jsonb(u) ->> 'is_super_admin', '') = 'true' as protected
+              from auth.users u
+              where lower(u.email) = email_key
+              order by u.id limit 2
+              for share
+            loop
+              match_count := match_count + 1;
+              target_id := matched.id;
+              canonical_email := matched.email;
+              protected_account := matched.protected;
+            end loop;
+
+            if match_count = 0 then
+              reason := 'No Supabase Auth account matches this email.';
+            elsif match_count > 1 then
+              reason := 'More than one Auth account matches this email.';
+            elsif protected_account then
+              reason := 'Only client accounts can be imported.';
+            elsif exists (select from public.profiles p where lower(p.email) = email_key and p.id <> target_id) then
+              reason := 'This email belongs to a different profile.';
+            else
+              insert into public.profiles (id, role, email, full_name, phone, username)
+                select target_id, 'client', canonical_email, name_value, phone_value, username_value
+                where not exists (select from public.profiles p where p.id = target_id)
+                on conflict (id) do nothing;
+              if found then
+                row_status := 'imported';
+              else
+                select * into strict profile from public.profiles where id = target_id for update;
+                if profile.role is distinct from 'client' then
+                  reason := 'Only client accounts can be imported.';
+                elsif (profile.email, profile.full_name, profile.phone, profile.username) is not distinct from
+                  (canonical_email, name_value, coalesce(phone_value, profile.phone), coalesce(username_value, profile.username)) then
+                  row_status := 'skipped';
+                  reason := 'This client profile already contains the same information.';
+                else
+                  update public.profiles
+                  set email = canonical_email, full_name = name_value,
+                    phone = coalesce(phone_value, profile.phone), username = coalesce(username_value, profile.username)
+                  where id = target_id and role = 'client';
+                  row_status := 'updated';
+                end if;
+              end if;
+            end if;
+        end case;
+      end if;
+    exception
+      when unique_violation then
+        get stacked diagnostics violated_constraint = constraint_name;
+        reason := case when violated_constraint = 'profiles_username_unique_idx'
+          then 'This username is already used by another profile.'
+          else 'A unique field conflicts with an existing record.' end;
+        row_status := 'failed';
+      when others then
+        reason := 'The database could not save this client profile.';
+        row_status := 'failed';
+    end;
+    result := result || jsonb_build_array(jsonb_build_object('status', row_status, 'reason', reason));
+  end loop;
+
+  return result;
+end;
+$$;
+
+revoke all on function public.import_client_profiles(jsonb) from public, anon, authenticated, service_role;
+grant execute on function public.import_client_profiles(jsonb) to authenticated;
+
+-- docs/supabase-client-contacts.sql
+-- Preserve profiles.id and all existing foreign keys. Historical records use their own IDs.
+create table if not exists public.client_contacts (
+  id uuid primary key default gen_random_uuid(),
+  auth_user_id uuid unique references auth.users(id) on delete set null,
+  email text not null unique check (email = lower(btrim(email)) and length(email) <= 254),
+  full_name text not null check (char_length(btrim(full_name)) between 1 and 150 and full_name !~ '[[:cntrl:]]'),
+  phone text check (char_length(phone) <= 40 and phone !~ '[[:cntrl:]]'),
+  username text check (username ~ '^[a-z0-9._]{3,30}$'),
+  created_at timestamptz not null default now()
+);
+create unique index if not exists client_contacts_username_key on public.client_contacts(username) where username is not null;
+
+alter table public.client_contacts enable row level security;
+revoke all on public.client_contacts from public, anon, authenticated;
+grant select on public.client_contacts to authenticated;
+drop policy if exists client_contacts_admin_read on public.client_contacts;
+create policy client_contacts_admin_read on public.client_contacts for select to authenticated
+  using ((select public.is_admin()));
+
+create schema if not exists client_contacts_internal;
+revoke all on schema client_contacts_internal from public, anon, authenticated;
+
+-- GoTrue may set email_confirmed_at with email confirmation disabled. Require a
+-- matching verified identity and, for password signups, evidence that mail was sent.
+create or replace function client_contacts_internal.verified_email(p_user uuid, p_email text)
+returns boolean language sql stable set search_path = pg_catalog as $$
+  select exists (
+    select 1 from auth.users u join auth.identities i on i.user_id = u.id
+    where u.id = p_user and lower(u.email) = p_email and u.email_confirmed_at is not null
+      and coalesce(to_jsonb(u) -> 'raw_app_meta_data' ->> 'role', '') <> 'admin'
+      and coalesce(to_jsonb(u) ->> 'is_super_admin', '') <> 'true'
+      and lower(i.identity_data->>'email') = p_email
+      and i.identity_data->'email_verified' = 'true'::jsonb
+      and (i.provider = 'google' or (i.provider = 'email'
+        and u.confirmation_sent_at <= u.email_confirmed_at))
+  );
+$$;
+
+-- Identity verification follows profile creation. Deferred execution also covers
+-- Google signup and avoids relying on the order of writes within Auth transactions.
+create or replace function client_contacts_internal.link_verified_contact()
+returns trigger language plpgsql security definer set search_path = pg_catalog as $$
+declare
+  email_key text := lower(new.identity_data->>'email');
+begin
+  if email_key is null or new.identity_data->'email_verified' is distinct from 'true'::jsonb then
+    return new;
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended(email_key, 913782));
+  if not client_contacts_internal.verified_email(new.user_id, email_key)
+    or not exists (select from public.profiles where id = new.user_id and role = 'client')
+    or exists (select from auth.users where lower(email) = email_key and id <> new.user_id)
+    or exists (select from public.client_contacts where auth_user_id = new.user_id)
+  then return new; end if;
+
+  update public.client_contacts set auth_user_id = new.user_id
+    where email = email_key and auth_user_id is null;
+  return new;
+exception when unique_violation then
+  return new;
+when others then
+  -- Keep Auth verification working if the studio directory is temporarily unavailable.
+  raise warning 'PhotoSync contact linking failed (%).', sqlstate;
+  return new;
+end;
+$$;
+drop trigger if exists photosync_link_verified_client on auth.identities;
+create constraint trigger photosync_link_verified_client
+  after insert or update on auth.identities deferrable initially deferred
+  for each row execute function client_contacts_internal.link_verified_contact();
+
+-- Keep registered clients visible even if they never appeared in an import.
+create or replace function public.list_client_records(p_offset integer default 0)
+returns table(id uuid, source text, email text, full_name text, phone text, username text, account_status text)
+language plpgsql stable security definer set search_path = pg_catalog as $$
+begin
+  if auth.uid() is null or not public.is_admin(auth.uid()) then
+    raise exception 'Administrator access required' using errcode = '42501';
+  end if;
+  return query
+    select listing.* from (
+      select c.id, 'contact'::text as source, c.email, c.full_name, c.phone, c.username,
+        case when c.auth_user_id is not null and p.role = 'client' then 'registered'::text
+          when exists (select from auth.users u join public.profiles cp on cp.id = u.id
+            where cp.role = 'client' and lower(u.email) = c.email) then 'unlinked'
+          else 'no_account' end as account_status
+      from public.client_contacts c left join public.profiles p on p.id = c.auth_user_id
+      union all
+      select p.id, 'profile', coalesce(u.email, p.email), p.full_name, p.phone, p.username,
+        case when u.email_confirmed_at is null and u.email is not null then 'unlinked' else 'registered' end
+      from public.profiles p join auth.users u on u.id = p.id
+      where p.role = 'client' and not exists (select from public.client_contacts c where
+        c.auth_user_id = p.id or (c.auth_user_id is null and c.email = lower(u.email)))
+    ) listing
+    order by lower(coalesce(listing.full_name, listing.email)), listing.id
+    limit 51 offset greatest(0, coalesce(p_offset, 0));
+end;
+$$;
+
+-- Edits on historical records cannot change their matched email once linked.
+-- Registered account email changes continue to go through the existing Auth flow.
+create or replace function public.update_client_record(
+  p_id uuid, p_source text, p_full_name text, p_phone text, p_email text
+) returns void language plpgsql security definer set search_path = pg_catalog as $$
+declare
+  name_value text := nullif(btrim(p_full_name), '');
+  phone_value text := nullif(btrim(p_phone), '');
+  email_key text := lower(nullif(btrim(p_email), ''));
+begin
+  if auth.uid() is null or not public.is_admin(auth.uid()) then
+    raise exception 'Administrator access required' using errcode = '42501';
+  end if;
+  if name_value is null or char_length(name_value) > 150 or name_value ~ '[[:cntrl:]]'
+    or char_length(phone_value) > 40 or phone_value ~ '[[:cntrl:]]' then
+    raise exception 'Enter a valid name and phone number.' using errcode = '22023';
+  end if;
+
+  perform pg_advisory_xact_lock(72615, 1);
+  if p_source = 'contact' then
+    if email_key is null or char_length(email_key) > 254 or email_key !~ '^[^[:space:]@]+@[^[:space:]@.]+([.][^[:space:]@.]+)+$' then
+      raise exception 'Enter a valid email address.' using errcode = '22023';
+    end if;
+    update public.client_contacts c set full_name = name_value, phone = phone_value, email = email_key
+      where c.id = p_id and (c.auth_user_id is null or c.email = email_key)
+        and (c.email = email_key or not exists (select from auth.users u where lower(u.email) = email_key));
+  elsif p_source = 'profile' then
+    update public.profiles set full_name = name_value, phone = phone_value where id = p_id and role = 'client';
+  else
+    raise exception 'Invalid client record type.' using errcode = '22023';
+  end if;
+  if not found then raise exception 'This client could not be updated. The email may already belong to an account.' using errcode = '22023'; end if;
+end;
+$$;
+
+create or replace function public.import_client_profiles(p_rows jsonb)
+returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog
+as $$
+declare
+  entry record;
+  matched record;
+  contact public.client_contacts%rowtype;
+  result jsonb := '[]'::jsonb;
+  email_key text;
+  name_value text;
+  phone_value text;
+  username_value text;
+  match_count integer;
+  target_id uuid;
+  verified_id uuid;
+  protected_account boolean;
+  row_status text;
+  reason text;
+  violated_constraint text;
+begin
+  if auth.uid() is null or not public.is_admin(auth.uid()) then
+    raise exception 'Administrator access required' using errcode = '42501';
+  end if;
+  if jsonb_typeof(p_rows) is distinct from 'array' then
+    raise exception 'Expected an array of client rows' using errcode = '22023';
+  end if;
+  if jsonb_array_length(p_rows) > 200 or octet_length(p_rows::text) > 262144 then
+    raise exception 'Client import exceeds the batch limit' using errcode = '22023';
+  end if;
+
+  -- Serialize imports so two administrators receive consistent outcomes for the same profile.
+  perform pg_advisory_xact_lock(72615, 1);
+
+  for entry in
+    select value as item, count(*) over (partition by lower(btrim(value ->> 'email'))) as email_count,
+      count(*) over (partition by lower(btrim(value ->> 'username'))) as username_count
+    from jsonb_array_elements(p_rows) with ordinality
+    order by ordinality
+  loop
+    row_status := 'failed';
+    reason := null;
+    begin
+      if jsonb_typeof(entry.item) <> 'object' then
+        reason := 'Expected a client record.';
+      elsif entry.item - array['email', 'full_name', 'phone', 'username'] <> '{}'::jsonb then
+        reason := 'Only email, full_name, phone and username can be imported.';
+      elsif exists (
+        select from jsonb_each(entry.item) as field
+        where jsonb_typeof(field.value) not in ('null', 'string')
+      ) then
+        reason := 'Client fields must be text.';
+      else
+        email_key := lower(nullif(btrim(entry.item ->> 'email'), ''));
+        name_value := nullif(btrim(entry.item ->> 'full_name'), '');
+        phone_value := nullif(btrim(entry.item ->> 'phone'), '');
+        username_value := lower(nullif(btrim(entry.item ->> 'username'), ''));
+        case
+          when email_key is null or name_value is null then
+            reason := 'Email and full name are required.';
+          when length(email_key) > 254 or email_key ~ '[[:cntrl:]]' or email_key !~ '^[^[:space:]@]+@[^[:space:]@.]+([.][^[:space:]@.]+)+$' then
+            reason := 'Invalid email address.';
+          when entry.email_count > 1 then
+            reason := 'Duplicate email address in this file.';
+          when length(name_value) > 150 or name_value ~ '[[:cntrl:]]' then
+            reason := 'Full name must be 150 characters or fewer and contain no control characters.';
+          when phone_value is not null and (length(phone_value) > 40 or phone_value ~ '[[:cntrl:]]') then
+            reason := 'Phone must be 40 characters or fewer and contain no control characters.';
+          when username_value is not null and username_value !~ '^[a-z0-9._]{3,30}$' then
+            reason := 'Username must be 3–30 letters, numbers, periods or underscores.';
+          when username_value is not null and entry.username_count > 1 then
+            reason := 'Duplicate username in this file.';
+          else
+            perform pg_advisory_xact_lock(hashtextextended(email_key, 913782));
+            match_count := 0;
+            for matched in
+              select u.id,
+                coalesce(to_jsonb(u) -> 'raw_app_meta_data' ->> 'role', '') = 'admin' or
+                coalesce(to_jsonb(u) ->> 'is_super_admin', '') = 'true' or
+                exists (select from public.profiles p where p.id = u.id and p.role <> 'client') as protected
+              from auth.users u
+              where lower(u.email) = email_key
+              order by u.id limit 2
+            loop
+              match_count := match_count + 1;
+              target_id := matched.id;
+              protected_account := matched.protected;
+            end loop;
+
+            if match_count > 1 then
+              reason := 'More than one Auth account matches this email.';
+            elsif match_count = 1 and protected_account then
+              reason := 'Only client accounts can be imported.';
+            elsif username_value is not null and exists (
+              select from public.profiles p where lower(p.username) = username_value and
+                (match_count <> 1 or p.id <> target_id)
+            ) then
+              reason := 'This username is already used by another profile.';
+            else
+              verified_id := null;
+              if match_count = 1 and client_contacts_internal.verified_email(target_id, email_key)
+                and exists (select from public.profiles where id = target_id and role = 'client') then
+                verified_id := target_id;
+              end if;
+
+              select * into contact from public.client_contacts where email = email_key for update;
+              if not found then
+                insert into public.client_contacts(email, full_name, phone, username, auth_user_id)
+                  values (email_key, name_value, phone_value, username_value, verified_id);
+                row_status := 'imported';
+              elsif contact.auth_user_id is not null and match_count = 1 and contact.auth_user_id <> target_id then
+                reason := 'This email is linked to a different account.';
+              elsif (contact.full_name, contact.phone, contact.username, contact.auth_user_id) is not distinct from
+                (name_value, coalesce(phone_value, contact.phone), coalesce(username_value, contact.username),
+                  coalesce(contact.auth_user_id, verified_id)) then
+                row_status := 'skipped';
+                reason := 'This client record already contains the same information.';
+              else
+                update public.client_contacts set full_name = name_value,
+                  phone = coalesce(phone_value, contact.phone), username = coalesce(username_value, contact.username),
+                  auth_user_id = coalesce(contact.auth_user_id, verified_id) where id = contact.id;
+                row_status := 'updated';
+              end if;
+            end if;
+        end case;
+      end if;
+    exception
+      when unique_violation then
+        get stacked diagnostics violated_constraint = constraint_name;
+        reason := case when violated_constraint in ('profiles_username_unique_idx', 'client_contacts_username_key')
+          then 'This username is already used by another profile.'
+          when violated_constraint = 'client_contacts_auth_user_id_key' then 'This Auth account is already linked to another client record.'
+          else 'A unique field conflicts with an existing record.' end;
+        row_status := 'failed';
+      when others then
+        reason := 'The database could not save this client record.';
+        row_status := 'failed';
+    end;
+    result := result || jsonb_build_array(jsonb_build_object('status', row_status, 'reason', reason));
+  end loop;
+
+  return result;
+end;
+$$;
+
+revoke all on function public.import_client_profiles(jsonb) from public, anon, authenticated, service_role;
+grant execute on function public.import_client_profiles(jsonb) to authenticated;
+
+revoke all on all functions in schema client_contacts_internal from public, anon, authenticated, service_role;
+revoke all on function public.list_client_records(integer),
+  public.update_client_record(uuid,text,text,text,text) from public, anon, authenticated, service_role;
+grant execute on function public.list_client_records(integer),
+  public.update_client_record(uuid,text,text,text,text) to authenticated;
+
+-- docs/supabase-roster-management.sql
+-- This roster contains qualified regular photographers. Leave assignment snapshots intact.
+update public.photographers set is_active = false
+  where is_active and display_name ~* '\msecretary\M';
+update public.event_personnel set is_active = false
+  where is_active and display_name ~* '\msecretary\M';
+
+alter table public.photographers drop constraint if exists photographers_no_active_secretary;
+alter table public.photographers add constraint photographers_no_active_secretary
+  check (not is_active or display_name !~* '\msecretary\M');
+alter table public.event_personnel drop constraint if exists event_personnel_no_active_secretary;
+alter table public.event_personnel add constraint event_personnel_no_active_secretary
+  check (not is_active or display_name is null or display_name !~* '\msecretary\M');
+
+grant update (display_name, is_active) on public.photographers to authenticated;
+drop policy if exists photographer_roster_admin_update on public.photographers;
+create policy photographer_roster_admin_update on public.photographers for update to authenticated
+  using ((select public.is_admin())) with check ((select public.is_admin()));
+
+-- Keep exactly the five required positions. Move an existing member by swapping roles.
+-- The team-row lock serializes swaps with event assignment. Reservation rows use the
+-- person ID and a saved role, so swaps have no effect on historical bookings.
+create or replace function public.swap_event_team_roles(p_team_id uuid, p_person_id uuid, p_target_role text)
+returns void language plpgsql security definer set search_path = pg_catalog as $$
+declare source_role text;
+declare target_person uuid;
+begin
+  if auth.uid() is null or not public.is_admin(auth.uid()) then
+    raise exception 'Administrator access required' using errcode = '42501';
+  end if;
+  perform 1 from public.event_teams where id = p_team_id and name = 'Event Team 1' for update;
+  if not found then raise exception 'Event team unavailable' using errcode = '22023'; end if;
+  select role into source_role from public.event_team_members where team_id = p_team_id and person_id = p_person_id;
+  select person_id into target_person from public.event_team_members where team_id = p_team_id and role = p_target_role;
+  if source_role is null or target_person is null then
+    raise exception 'Choose a member and an existing team role' using errcode = '22023';
+  end if;
+  if p_person_id = target_person then return; end if;
+  delete from public.event_team_members where team_id = p_team_id and person_id in (p_person_id, target_person);
+  insert into public.event_team_members(team_id, person_id, role)
+    values (p_team_id, p_person_id, p_target_role), (p_team_id, target_person, source_role);
+end;
+$$;
+revoke all on function public.swap_event_team_roles(uuid,uuid,text) from public, anon, authenticated, service_role;
+grant execute on function public.swap_event_team_roles(uuid,uuid,text) to authenticated;
+
 commit;

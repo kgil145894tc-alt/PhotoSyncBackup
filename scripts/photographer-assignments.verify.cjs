@@ -251,6 +251,38 @@ async function main() {
     await db.exec('reset role');
     assert.equal((await db.query('select count(*)::int as n from public.booking_event_member_reservations where booking_id=$1 and reserved_during is not null', [blockedEvent])).rows[0].n, 5);
     assert.equal((await db.query('select display_name from public.booking_event_member_reservations where booking_id=$1 and role=$2', [blockedEvent, roles[0]])).rows[0].display_name, 'Test Member');
+    const secretary = (await db.query("insert into public.photographers(display_name) values ('Studio Secretary') returning id")).rows[0].id;
+    await db.exec(migration('supabase-roster-management.sql'));
+    assert.equal((await db.query('select is_active from public.photographers where id=$1',[secretary])).rows[0].is_active,false);
+    const swap = (person, target) => db.query('select public.swap_event_team_roles($1,$2,$3)', [team,person,target]);
+    await runAs(client);
+    await assert.rejects(() => swap(roster[0].id, roles[1]), { code: '42501' });
+    assert.equal((await db.query("update public.photographers set is_active=false where id=$1 returning id",[first])).rows.length,0);
+    await runAs(admin);
+    await assert.rejects(() => db.query('update public.photographers set is_active=true where id=$1',[secretary]), { code: '23514' });
+    await assert.rejects(() => db.query("insert into public.photographers(display_name) values ('Studio Secretary')"), { code: '23514' });
+    await assert.rejects(() => db.query("update public.event_personnel set display_name='Secretary' where id=$1", [roster[0].id]), { code: '23514' });
+    await assert.rejects(() => swap(roster[0].id,'secretary'), { code:'22023' });
+    const backup = (await db.query("insert into public.photographers (display_name) values('Backup Photographer') returning id")).rows[0].id;
+    await db.query("update public.photographers set display_name='Edited Photographer',is_active=false where id=$1",[backup]);
+    assert.equal((await options(regularBooking)).some((x) => x.id === backup),false);
+    await db.query('update public.photographers set is_active=true where id=$1',[backup]);
+    assert.equal((await options(regularBooking)).find((x) => x.id === backup).display_name,'Edited Photographer');
+    await swap(roster[0].id,roles[1]);
+    const nextEvent = '00000000-0000-4000-8002-000000001002';
+    await db.exec('reset role');
+    await db.query("update public.services set service_category='large_event', duration_minutes=480 where id=$1",[eventService]);
+    await categorizedBooking(nextEvent,eventService,'2028-02-06','08:00','16:00');
+    await runAs(admin);
+    await confirm(nextEvent);
+    await db.exec('reset role');
+    const currentMembers = (await db.query('select person_id,role from public.event_team_members where team_id=$1',[team])).rows;
+    assert.equal(currentMembers.length,5);
+    assert.equal(currentMembers.find((x) => x.person_id === roster[0].id).role,roles[1]);
+    assert.equal(currentMembers.find((x) => x.person_id === roster[1].id).role,roles[0]);
+    assert.deepEqual((await db.query('select booking_id,role from public.booking_event_member_reservations where person_id=$1 and booking_id=any($2::uuid[]) order by booking_id',
+      [roster[0].id,[blockedEvent,nextEvent]])).rows,[{booking_id:blockedEvent,role:roles[0]},{booking_id:nextEvent,role:roles[1]}]);
+    console.log('PASS: roster permissions, qualification, activation, role swaps, and preserved booking snapshots.');
     console.log('PASS: single unnamed five-position team, separate regular assignment, complete immutable snapshots, team conflicts, inactive and incomplete fallback, release, and notifications.');
   } finally {
     await db.close();

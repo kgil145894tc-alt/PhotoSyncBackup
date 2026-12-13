@@ -3,6 +3,8 @@ import { useCallback, useRef, useState } from 'react';
 
 import { getCalendarDaySummaries, getClientBookableSlotsForDate } from '@/services/calendar';
 
+import { type ServiceCategory } from '@/types/services';
+
 type CalendarResult<T> = { key: string; items: T[]; error: string | null };
 const EMPTY_ITEMS: never[] = [];
 
@@ -59,20 +61,23 @@ function useFocusedCalendarRead<T>(key: string, load: (force?: boolean) => Promi
     isLoading: current === null, refresh, retry };
 }
 
-export function useClientBookingCalendar({ month, date, durationMinutes, bufferMinutes }: {
+export function useClientBookingCalendar({ month, date, durationMinutes, bufferMinutes, serviceCategory, excludedBookingId }: {
   month: string;
   date: string;
   durationMinutes: number;
   bufferMinutes: number;
+  serviceCategory?: ServiceCategory | null;
+  excludedBookingId?: string;
 }) {
   const loadMonth = useCallback(() => getCalendarDaySummaries(month, { throwOnError: true }), [month]);
-  const loadSlots = useCallback((forceSettings = false) => getClientBookableSlotsForDate({
-    date, durationMinutes, bufferMinutes, throwOnError: true, forceSettings,
-  }), [bufferMinutes, date, durationMinutes]);
-  const slotKey = `${date}:${durationMinutes}:${bufferMinutes}`;
+  const loadSlotsForDate = useCallback((slotDate: string, forceSettings = false) => getClientBookableSlotsForDate({
+    date: slotDate, durationMinutes, bufferMinutes, throwOnError: true, forceSettings, serviceCategory, excludedBookingId,
+  }), [bufferMinutes, durationMinutes, excludedBookingId, serviceCategory]);
+  const loadSlots = useCallback((forceSettings = false) => loadSlotsForDate(date, forceSettings), [date, loadSlotsForDate]);
+  const slotKey = `${date}:${durationMinutes}:${bufferMinutes}:${serviceCategory ?? ""}:${excludedBookingId ?? ""}`;
   const summaries = useFocusedCalendarRead(month, loadMonth, 'Couldn’t load the calendar. Please try again.');
   const slots = useFocusedCalendarRead(slotKey, loadSlots, 'Couldn’t check availability. Please try again.');
   return { daySummaries: summaries.items, monthError: summaries.error, retryMonth: summaries.retry,
     timeSlots: slots.items, slotKey, slotsError: slots.error, isSlotsLoading: slots.isLoading,
-    refreshSlots: slots.refresh, retrySlots: slots.retry };
+    loadSlotsForDate, refreshSlots: slots.refresh, retrySlots: slots.retry };
 }

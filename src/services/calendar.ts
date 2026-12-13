@@ -1,11 +1,13 @@
 import { supabase } from '@/lib/supabase';
-import { getActiveBookingSlotsForDate, type ActiveBookingSlot } from '@/services/booking-availability';
+import { getActiveBookingSlotsForDate, getAvailableRegularBookingWindowIds, type ActiveBookingSlot } from '@/services/booking-availability';
 import { createAuditLog } from '@/services/audit-log';
 import { formatBookingTimeRange } from '@/services/admin-bookings';
 import { emitCalendarChanged } from '@/services/calendar-events';
 import { getCalendarDayValidationError, getCalendarSlotValidationError } from '@/services/calendar-date-guards';
 import { fallbackWorkingHoursWindow, getDefaultWorkingHoursWindow, type WorkingHoursWindow } from '@/services/studio-settings';
 import { type CalendarDaySummary, type CalendarGridDay, type CalendarSlotStatus, type CalendarTimeSlot } from '@/types/calendar';
+
+import { type ServiceCategory } from '@/types/services';
 
 const fullDayUnavailableSlot = { endTime: '23:59:00', startTime: '00:00:00' };
 const clientSlotStepMinutes = 30;
@@ -89,7 +91,7 @@ export async function getCalendarSlotsForDate(
 
 async function getCalendarSlotsForDateByBookingStatus(
   date: string,
-  bookingStatusMode: 'active' | 'confirmed',
+  bookingStatusMode: 'active' | 'confirmed' | 'none',
   throwOnError = false,
   forceSettings = false,
 ): Promise<CalendarTimeSlot[]> {
@@ -142,9 +144,10 @@ async function getCalendarSlotsForDateByBookingStatus(
 
 async function getBookingRowsForCalendar(
   date: string,
-  bookingStatusMode: 'active' | 'confirmed',
+  bookingStatusMode: 'active' | 'confirmed' | 'none',
   throwOnError = false,
 ): Promise<BookingSlotSource[]> {
+  if (bookingStatusMode === 'none') return [];
   if (bookingStatusMode === 'active') {
     const result = await getActiveBookingSlotsForDate(date);
 
@@ -175,21 +178,26 @@ export async function getClientBookableSlotsForDate({
   bufferMinutes = 0,
   date,
   durationMinutes,
+  excludedBookingId,
+  serviceCategory,
   throwOnError = false,
   forceSettings = false,
 }: {
   bufferMinutes?: number | null;
   date: string;
   durationMinutes: number;
+  excludedBookingId?: string;
+  serviceCategory?: ServiceCategory | null;
   throwOnError?: boolean;
   forceSettings?: boolean;
 }): Promise<CalendarTimeSlot[]> {
-  const calendarSlots = await getCalendarSlotsForDateByBookingStatus(date, 'active', throwOnError, forceSettings);
+  const isRegular = serviceCategory === 'regular';
+  const calendarSlots = await getCalendarSlotsForDateByBookingStatus(date, isRegular ? 'none' : 'active', throwOnError, forceSettings);
   const requiredDuration = Math.max(0, Math.round(durationMinutes));
   const requiredBuffer = Math.max(0, Math.round(bufferMinutes ?? 0));
 
   if (requiredDuration <= 0) {
-    return calendarSlots;
+    return isRegular ? [] : calendarSlots;
   }
 
   const availableWindows = calendarSlots.filter((slot) => slot.status === 'available');
@@ -231,7 +239,16 @@ export async function getClientBookableSlotsForDate({
     }
   }
 
-  return Array.from(generatedSlots.values()).sort((a, b) => a.startTime.localeCompare(b.startTime));
+  const slots = Array.from(generatedSlots.values()).sort((a, b) => a.startTime.localeCompare(b.startTime));
+  if (!isRegular) return slots;
+
+  try {
+    const availableIds = await getAvailableRegularBookingWindowIds(date, slots, requiredBuffer, excludedBookingId);
+    return slots.filter((slot) => availableIds.has(slot.id));
+  } catch (error) {
+    if (throwOnError) throw error;
+    return [];
+  }
 }
 
 export async function saveCalendarSlot({

@@ -21,7 +21,7 @@ function loadModule(file, imports) {
 
 const workingWindow = { startTime: '08:00:00', endTime: '17:00:00' };
 const calendarDateGuards = loadModule('src/services/calendar-date-guards.ts', {});
-function setup({ bookedRows = [], adminRows = [], failTable, workingError, availabilityError, summaries = [], disconnected = false } = {}) {
+function setup({ bookedRows = [], adminRows = [], failTable, workingError, availabilityError, summaries = [], regularAvailability, disconnected = false } = {}) {
   const queries = [];
   const events = [];
   const workingOptions = [];
@@ -43,7 +43,8 @@ function setup({ bookedRows = [], adminRows = [], failTable, workingError, avail
   const api = loadModule('src/services/calendar.ts', {
     '@/lib/supabase': { supabase: disconnected ? null : supabase },
     '@/services/booking-availability': { getActiveBookingSlotsForDate: async () => availabilityError
-      ? { success: false, message: 'Availability offline' } : { success: true, slots: bookedRows } },
+      ? { success: false, message: 'Availability offline' } : { success: true, slots: bookedRows },
+      getAvailableRegularBookingWindowIds: regularAvailability },
     '@/services/audit-log': { createAuditLog: async () => {} },
     '@/services/admin-bookings': { formatBookingTimeRange: () => '9 AM - 10 AM' },
     '@/services/calendar-events': { emitCalendarChanged: (date) => events.push(date) },
@@ -197,4 +198,24 @@ test('Availability browsing reuses hours, while confirmation and slot saves forc
   const result = await failed.api.saveCalendarSlot({ date: '2099-10-08', startTime: '10:00:00', endTime: '11:00:00', status: 'available' });
   assert.equal(result.success, false);
   assert.equal(failed.queries.some(q => q.operations.some(([method]) => method === 'upsert')), false);
+});
+
+test('Regular Preferred Time uses staffed capacity and leaves studio closures off the menu', async () => {
+  const { api } = setup({
+    availabilityError: true,
+    adminRows: [{ id: 'closure', start_time: '11:30:00', end_time: '12:30:00', status: 'unavailable' }],
+    regularAvailability: async (date, windows, buffer, excludedBookingId) => {
+      assert.equal(date, '2099-10-07');
+      assert.equal(buffer, 15);
+      assert.equal(excludedBookingId, 'rescheduled');
+      assert.ok(windows.some((slot) => slot.startTime === '10:00:00'));
+      assert.ok(!windows.some((slot) => slot.startTime === '11:30:00'));
+      return new Set(windows.filter((slot) => slot.startTime >= '13:00:00').map((slot) => slot.id));
+    },
+  });
+  const slots = await api.getClientBookableSlotsForDate({
+    date: '2099-10-07', serviceCategory: 'regular', durationMinutes: 60, bufferMinutes: 15,
+    excludedBookingId: 'rescheduled', throwOnError: true,
+  });
+  assert.equal(slots[0].startTime, '13:00:00');
 });

@@ -10,6 +10,7 @@ import Svg, { Circle, Path } from 'react-native-svg';
 
 import { showAppAlert } from '@/components/app-alert';
 import { AdminBrandHeader } from '@/components/admin-brand-header';
+import { PhotographerRoster } from '@/components/photographer-roster';
 import { EventTeamManagement } from '@/components/event-team-management';
 import { useAdminServiceCatalog } from '@/hooks/use-admin-service-catalog';
 import { useMountedRef } from '@/hooks/use-mounted-ref';
@@ -54,6 +55,7 @@ function PhotographerServicesContent({ catalog }: { catalog: ReturnType<typeof u
   const [isPackageFormVisible, setIsPackageFormVisible] = useState(false);
   const [isServiceFormVisible, setIsServiceFormVisible] = useState(false);
   const [showEventRoster, setShowEventRoster] = useState(false);
+  const [showPhotographerRoster, setShowPhotographerRoster] = useState(false);
   const [isDeletingPackage, setIsDeletingPackage] = useState(false);
   const [isDeletingService, setIsDeletingService] = useState(false);
   const [pendingDeletePackage, setPendingDeletePackage] = useState<PackageCatalogItem | null>(null);
@@ -194,6 +196,11 @@ function PhotographerServicesContent({ catalog }: { catalog: ReturnType<typeof u
                 <Text style={formStyles.label}>{showEventRoster ? 'Hide Event Teams' : 'Manage Event Teams'}</Text>
               </Pressable>
               {showEventRoster ? <EventTeamManagement /> : null}
+              <Pressable accessibilityRole="button" accessibilityState={{ expanded: showPhotographerRoster }}
+                onPress={() => setShowPhotographerRoster((visible) => !visible)}>
+                <Text style={formStyles.label}>{showPhotographerRoster ? 'Hide Photographer Roster' : 'Manage Photographer Roster'}</Text>
+              </Pressable>
+              {showPhotographerRoster ? <PhotographerRoster /> : null}
               <Pressable
                 accessibilityLabel="Add service category"
                 accessibilityRole="button"
