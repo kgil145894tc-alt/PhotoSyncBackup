@@ -3,12 +3,13 @@ import { useClientNavScroll as useNavScroll } from '@/hooks/use-client-nav-scrol
 import { router } from 'expo-router';
 import { Image } from 'expo-image';
 import { StatusBar } from 'expo-status-bar';
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 import { Pressable, RefreshControl, ScrollView, Text, View, useWindowDimensions, type ImageSourcePropType } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path, Rect } from 'react-native-svg';
 
-import { AdminBrandHeader } from '@/components/admin-brand-header';
+import { DashboardNavigation } from '@/components/admin-dashboard-navigation';
+import { createDashboardStyles, hasDashboardSidebar, type DashboardStyles } from '@/styles/admin-dashboard.styles';
 import { usePagedAdminBookings } from '@/hooks/use-paged-admin-bookings';
 import { useNotificationUnreadCount } from '@/hooks/use-notification-unread-count';
 import { formatBookingTimeRange, formatShortBookingDate } from '@/services/admin-bookings';
@@ -20,7 +21,6 @@ type AppointmentItem = {
   bookingId: string;
   client: string;
   image: ImageSourcePropType;
-  isSample?: boolean;
   service: string;
   status: 'Ongoing' | 'Upcoming';
   time: string;
@@ -38,11 +38,13 @@ export default function PhotographerDashboardScreen() {
   const navScroll = useNavScroll();
   const insets = useSafeAreaInsets();
   const { width, fontScale } = useWindowDimensions();
-  const useTwoStatColumns = width / fontScale < 440;
+  const desktop = hasDashboardSidebar(width, fontScale);
+  const compact = width / fontScale < 600;
+  const ui = useMemo(() => createDashboardStyles(width, fontScale), [width, fontScale]);
   const { requests: bookings, counts, error, isLoading: isDashboardLoading, isRefreshing, refresh } = usePagedAdminBookings({ dashboard: true });
   const { unreadCount: unreadNotificationCount, error: notificationError, isRefreshing: isNotificationRefreshing,
     refresh: refreshNotificationCount } = useNotificationUnreadCount();
-  const bottomPadding = navHeight + insets.bottom + 24;
+  const bottomPadding = (desktop ? 0 : navHeight) + insets.bottom + 24;
   const dashboardAppointmentBookings = bookings;
   const appointmentCards: AppointmentItem[] = dashboardAppointmentBookings.slice(0, 3).map((booking, index) => ({
     bookingId: booking.id,
@@ -54,13 +56,12 @@ export default function PhotographerDashboardScreen() {
     date: formatShortBookingDate(booking.bookingDate),
   }));
   const appointmentSectionTitle = (counts?.today ?? 0) > 0 ? "Today's Appointments" : 'Upcoming Appointments';
-  const unreadNotificationCountText = formatNotificationBadgeCount(unreadNotificationCount);
   const displayAppointments = isDashboardLoading ? [] : appointmentCards;
   const stats: { icon: StatIconName; label: string; labelLines: string[]; tone: 'blue' | 'orange' | 'red'; value: string }[] = [
     { icon: 'request', label: 'Pending Requests', labelLines: ['Pending', 'Requests'], tone: 'orange', value: counts ? String(counts.pending) : '—' },
     { icon: 'today', label: "Today's Appointments", labelLines: ["Today's", 'Appointments'], tone: 'blue', value: counts ? String(counts.today) : '—' },
     { icon: 'calendar', label: 'Upcoming Appointments', labelLines: ['Upcoming', 'Appointments'], tone: 'blue', value: counts ? String(counts.upcoming) : '—' },
-    { icon: 'bell', label: 'New Notification', labelLines: ['New', 'Notification'], tone: 'red', value: unreadNotificationCount === null ? '—' : String(unreadNotificationCount) },
+    { icon: 'bell', label: 'New Notifications', labelLines: ['New', 'Notifications'], tone: 'red', value: unreadNotificationCount === null ? '—' : String(unreadNotificationCount) },
   ];
   const refreshDashboard = useCallback(() => {
     void refresh();
@@ -68,45 +69,18 @@ export default function PhotographerDashboardScreen() {
   }, [refreshNotificationCount, refresh]);
 
   return (
-    <View style={[styles.container, styles.adminCurvedHeaderScreen]}>
-      <StatusBar style="light" />
-      <AdminBrandHeader
-        textureSource={require('@/assets/images/admin-calendar-banner.png')}
-        topInset={insets.top}
-      />
-      <View style={styles.adminDashboardSurface}>
+    <DashboardNavigation desktop={desktop} notifications={unreadNotificationCount} styles={ui}>
+      <StatusBar style="dark" />
       <ScrollView
         {...navScroll}
         refreshControl={<RefreshControl refreshing={isRefreshing || isNotificationRefreshing} onRefresh={refreshDashboard} />}
-        contentContainerStyle={[
-          styles.adminDashboardContent,
-          { paddingBottom: bottomPadding },
-        ]}
+        contentContainerStyle={[ui.content, { paddingBottom: bottomPadding }]}
         showsVerticalScrollIndicator={false}
         style={styles.scrollView}>
-        <View style={styles.adminDashboardHero}>
-          <Text style={styles.adminDashboardGreeting}>YOUR STUDIO, AT A GLANCE</Text>
-          <View style={styles.adminDashboardGreetingRow}>
-            <Text style={styles.adminDashboardGreetingAccent}>Overview</Text>
-            <Pressable
-              accessibilityLabel="Open notifications"
-              accessibilityRole="button"
-              onPress={() => router.push('/photographer/notifications')}
-              style={({ pressed }) => [styles.adminDashboardNotificationButton, pressed && { opacity: 0.72 }]}>
-              <StatIcon name="bell" size={25} />
-              {unreadNotificationCountText ? (
-                <View style={styles.adminDashboardNotificationBadge}>
-                  <Text style={styles.adminDashboardNotificationBadgeText}>
-                    {unreadNotificationCountText}
-                  </Text>
-                </View>
-              ) : null}
-            </Pressable>
-          </View>
-          <Text style={styles.adminDashboardSubtitle}>A clear view of your bookings and what’s next.</Text>
-        </View>
+        <Text accessibilityRole="header" style={ui.title}>Dashboard</Text>
+        <Text style={ui.subtitle}>A clear view of your bookings and what’s next.</Text>
 
-        <View style={styles.adminDashboardStatsRow}>
+        <View style={ui.stats}>
           {stats.map((stat) => (
             <Pressable
               accessibilityRole="button"
@@ -114,43 +88,26 @@ export default function PhotographerDashboardScreen() {
               key={stat.label}
               onPress={() => router.push(stat.icon === 'bell' ? '/photographer/notifications'
                 : stat.icon === 'request' ? '/photographer/requests' : '/photographer/calendar')}
-              style={({ pressed }) => [styles.adminDashboardStatCard,
-                useTwoStatColumns && { flexBasis: '45%', flexGrow: 1, flexShrink: 0 },
-                pressed && { opacity: 0.82 }]}>
-              <View
-                style={[
-                  styles.adminDashboardStatIconWrap,
-                  stat.tone === 'orange' && styles.adminDashboardStatIconOrange,
-                  stat.tone === 'red' && styles.adminDashboardStatIconRed,
-                ]}>
-                <StatIcon name={stat.icon} size={22} />
+              style={({ pressed }) => [ui.stat, pressed && ui.pressed]}>
+              <View style={[ui.statIcon, { backgroundColor: stat.tone === 'orange' ? '#FFEACC'
+                : stat.tone === 'red' ? '#F6EBEE' : '#DDF5FF' }]}>
+                <StatIcon name={stat.icon} size={desktop ? 22 : 19} />
               </View>
-              <Text style={styles.adminDashboardStatValue}>{stat.value}</Text>
-              <Text style={styles.adminDashboardStatLabel}>{stat.labelLines.join('\n')}</Text>
+              <Text style={ui.statValue}>{stat.value}</Text>
+              <Text style={ui.statLabel}>{stat.labelLines.join('\n')}</Text>
             </Pressable>
           ))}
         </View>
 
-        <Pressable accessibilityRole="button" onPress={() => router.push('/photographer/clients')}
-          style={styles.adminDashboardViewAllButton}>
-          <Text style={styles.adminDashboardViewAllText}>Client Management</Text>
-        </Pressable>
-
-        <Pressable accessibilityRole="button"
-          onPress={() => router.push('/photographer/staff')}
-          style={styles.adminDashboardViewAllButton}>
-          <Text style={styles.adminDashboardViewAllText}>Manage Staff</Text>
-        </Pressable>
-
         {notificationError ? <Text accessibilityRole="alert" style={styles.adminRequestsEmptyText}>{notificationError}</Text> : null}
 
         {counts ? (
-          <View style={[styles.adminAttentionCard, counts.pending === 0 && styles.adminAttentionCardClear]}>
-            <Text style={styles.adminAttentionEyebrow}>NEEDS ATTENTION</Text>
-            <Text style={styles.adminAttentionTitle}>{counts.pending > 0
+          <View style={[ui.attention, counts.pending > 0 && { backgroundColor: '#172F50' }]}>
+            <Text style={ui.attentionLabel}>NEEDS ATTENTION</Text>
+            <Text style={ui.attentionTitle}>{counts.pending > 0
               ? `${counts.pending} ${counts.pending === 1 ? 'request is' : 'requests are'} waiting`
               : 'You’re all caught up'}</Text>
-            <Text style={styles.adminAttentionDescription}>{counts.pending > 0
+            <Text style={ui.attentionCopy}>{counts.pending > 0
               ? 'Review new requests to help clients plan their session.'
               : 'No pending requests. Your next sessions are listed below.'}</Text>
             {counts.pending > 0 ? <Pressable accessibilityRole="button"
@@ -162,19 +119,15 @@ export default function PhotographerDashboardScreen() {
           </View>
         ) : null}
 
-        <View style={styles.adminDashboardSectionHeader}>
-          <Text style={styles.adminDashboardSectionTitle}>{appointmentSectionTitle}</Text>
-          <View style={styles.adminDashboardHeaderActions}>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => router.push('/photographer/calendar')}
-              style={({ pressed }) => [styles.adminDashboardViewAllButton, pressed && { opacity: 0.7 }]}>
-              <Text style={styles.adminDashboardViewAllText}>View calendar</Text>
+        <View style={ui.section}>
+          <Text accessibilityRole="header" style={ui.sectionTitle}>{appointmentSectionTitle}</Text>
+          <Pressable accessibilityRole="button" onPress={() => router.push('/photographer/calendar')}
+            style={({ pressed }) => [ui.calendar, pressed && ui.pressed]}>
+            <Text style={ui.calendarLabel}>View Calendar</Text>
           </Pressable>
-          </View>
         </View>
 
-        <View style={styles.adminDashboardAppointmentList}>
+        <View style={ui.list}>
           {error ? <DashboardAppointmentStateCard text={error} /> : null}
           {isDashboardLoading ? (
             <DashboardAppointmentStateCard text="Loading appointments..." />
@@ -182,6 +135,8 @@ export default function PhotographerDashboardScreen() {
             displayAppointments.map((item) => (
               <AppointmentCard
                 item={item}
+                ui={ui}
+                compact={compact}
                 key={item.bookingId}
                 onPress={() => router.push(`/photographer/requests/${item.bookingId}` as never)}
               />
@@ -191,17 +146,8 @@ export default function PhotographerDashboardScreen() {
           ) : null}
         </View>
       </ScrollView>
-      </View>
-    </View>
+    </DashboardNavigation>
   );
-}
-
-function formatNotificationBadgeCount(count: number | null) {
-  if (count === null || count <= 0) {
-    return '';
-  }
-
-  return count > 99 ? '99+' : String(count);
 }
 
 function DashboardAppointmentStateCard({ text }: { text: string }) {
@@ -212,40 +158,31 @@ function DashboardAppointmentStateCard({ text }: { text: string }) {
   );
 }
 
-function AppointmentCard({
-  item,
-  onPress,
-}: {
+function AppointmentCard({ item, onPress, ui, compact }: {
   item: AppointmentItem;
   onPress: () => void;
+  ui: DashboardStyles;
+  compact: boolean;
 }) {
-  const isOngoing = item.status === 'Ongoing';
+  const ongoing = item.status === 'Ongoing';
+  const badge = (
+    <View style={[ui.status, ongoing && styles.ongoingBadge]}>
+      <Text style={[ui.statusText, ongoing && styles.ongoingText]}>{item.status}</Text>
+    </View>
+  );
 
   return (
-    <Pressable
-      accessibilityHint={item.isSample ? undefined : 'Opens the appointment booking details.'}
-      accessibilityRole={item.isSample ? undefined : 'button'}
-      disabled={item.isSample}
-      onPress={() => {
-        if (!item.isSample) {
-          onPress();
-        }
-      }}
-      style={({ pressed }) => [styles.adminDashboardAppointmentCard, pressed && !item.isSample && { opacity: 0.86 }]}>
-      <Image contentFit="cover" source={item.image} style={styles.adminDashboardAppointmentImage} />
-      <View style={styles.adminDashboardAppointmentCopy}>
-        <Text style={styles.adminDashboardAppointmentDate}>{item.date}</Text>
-        <Text style={styles.adminDashboardAppointmentTime}>{item.time}</Text>
-        <Text style={styles.adminDashboardAppointmentService}>{item.service}</Text>
-        <Text style={styles.adminDashboardAppointmentClient}>{item.client}</Text>
-      <View style={[styles.adminDashboardAppointmentBadge, isOngoing ? styles.ongoingBadge : styles.upcomingBadge]}>
-        <Text style={[styles.adminDashboardAppointmentBadgeText, isOngoing ? styles.ongoingText : styles.upcomingText]}>
-          {item.status}
-        </Text>
+    <Pressable accessibilityHint="Opens the appointment booking details." accessibilityRole="button"
+      onPress={onPress} style={({ pressed }) => [ui.appointment, pressed && ui.pressed]}>
+      <Image contentFit="cover" source={item.image} style={ui.photo} />
+      <View style={ui.appointmentCopy}>
+        <Text style={ui.date}>{item.date}</Text>
+        <Text style={ui.time}>{item.time}</Text>
+        <Text style={ui.service}>{item.service}</Text>
+        <Text style={ui.client}>{item.client}</Text>
+        {compact && badge}
       </View>
-
-      </View>
-      <ChevronRight />
+      {!compact && badge}
     </Pressable>
   );
 }
@@ -254,8 +191,8 @@ function StatIcon({ name, size = 24 }: { name: StatIconName; size?: number }) {
   if (name === 'bell') {
     return (
       <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-        <Path d="M18 16V11C18 7.7 16 5.2 13 4.4V3.8C13 3.1 12.5 2.6 11.8 2.6C11.1 2.6 10.6 3.1 10.6 3.8V4.4C7.7 5.1 5.8 7.7 5.8 11V16L4.4 18H19.4L18 16Z" fill="#4C77A5" />
-        <Path d="M9.8 19.4C10.2 20.3 11 20.8 12 20.8C13 20.8 13.8 20.3 14.2 19.4" stroke="#4C77A5" strokeLinecap="round" strokeWidth={1.8} />
+        <Path d="M18 16V11C18 7.7 16 5.2 13 4.4V3.8C13 3.1 12.5 2.6 11.8 2.6C11.1 2.6 10.6 3.1 10.6 3.8V4.4C7.7 5.1 5.8 7.7 5.8 11V16L4.4 18H19.4L18 16Z" fill="#324E70" />
+        <Path d="M9.8 19.4C10.2 20.3 11 20.8 12 20.8C13 20.8 13.8 20.3 14.2 19.4" stroke="#324E70" strokeLinecap="round" strokeWidth={1.8} />
       </Svg>
     );
   }
@@ -264,7 +201,7 @@ function StatIcon({ name, size = 24 }: { name: StatIconName; size?: number }) {
     return (
       <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
         <Rect x={5} y={4} width={14} height={16} rx={2} stroke="#FF9E44" strokeWidth={2} />
-        <Path d="M8 9H16M8 13H14M8 17H12" stroke="#FF9E44" strokeLinecap="round" strokeWidth={2} />
+        <Path d="M9 3H15V6H9ZM8 10H15M8 14H10M15 13a4 4 0 1 0 .1 0M15 15v2l1.5 1" stroke="#FF9E44" strokeLinecap="round" strokeWidth={2} />
       </Svg>
     );
   }
@@ -272,17 +209,17 @@ function StatIcon({ name, size = 24 }: { name: StatIconName; size?: number }) {
   if (name === 'today') {
     return (
       <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-        <Rect x={4} y={5} width={16} height={15} rx={2} stroke="#4C8DEB" strokeWidth={2} />
-        <Path d="M8 3.5V7M16 3.5V7M4 10H20" stroke="#4C8DEB" strokeLinecap="round" strokeWidth={2} />
-        <Path d="M9 15L11 17L15.5 12.5" stroke="#4C8DEB" strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} />
+        <Rect x={4} y={5} width={16} height={15} rx={2} stroke="#1677B3" strokeWidth={2} />
+        <Path d="M8 3.5V7M16 3.5V7M4 10H20" stroke="#1677B3" strokeLinecap="round" strokeWidth={2} />
+        <Path d="M9 15L11 17L15.5 12.5" stroke="#1677B3" strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} />
       </Svg>
     );
   }
 
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Rect x={4} y={5} width={16} height={15} rx={2} stroke="#4C8DEB" strokeWidth={2} />
-      <Path d="M8 3.5V7M16 3.5V7M4 10H20M8 14H10M12 14H14M16 14H18M8 17H10M12 17H14" stroke="#4C8DEB" strokeLinecap="round" strokeWidth={2} />
+      <Rect x={4} y={5} width={16} height={15} rx={2} stroke="#1677B3" strokeWidth={2} />
+      <Path d="M8 3.5V7M16 3.5V7M4 10H20M8 14H10M12 14H14M16 14H18M8 17H10M12 17H14" stroke="#1677B3" strokeLinecap="round" strokeWidth={2} />
     </Svg>
   );
 }
@@ -302,12 +239,4 @@ function isOngoingAppointment(booking: AdminBookingRequest) {
   const currentTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:00`;
 
   return booking.startTime <= currentTime && booking.endTime >= currentTime;
-}
-
-function ChevronRight() {
-  return (
-    <Svg width={18} height={18} viewBox="0 0 18 18" fill="none">
-      <Path d="M7 4L11 9L7 14" stroke="#4C77A5" strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} />
-    </Svg>
-  );
 }

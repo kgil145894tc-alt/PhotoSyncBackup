@@ -3,12 +3,15 @@ import { useClientNavScroll as useNavScroll } from '@/hooks/use-client-nav-scrol
 import { router } from 'expo-router';
 import { Image } from 'expo-image';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useState } from 'react';
-import { FlatList, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { useEffect, useMemo, useState } from 'react';
+import { FlatList, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path } from 'react-native-svg';
 
-import { AdminBrandHeader } from '@/components/admin-brand-header';
+import { DashboardNavigation } from '@/components/admin-dashboard-navigation';
+import { useNotificationUnreadCount } from '@/hooks/use-notification-unread-count';
+import { createDashboardStyles, hasDashboardSidebar } from '@/styles/admin-dashboard.styles';
+import { createRequestStyles, type RequestStyles } from '@/styles/admin-requests.styles';
 import { usePagedAdminBookings } from '@/hooks/use-paged-admin-bookings';
 import { formatShortBookingDate, formatBookingTimeRange } from '@/services/admin-bookings';
 import { photographerStyles as styles } from '@/styles/photographer.styles';
@@ -40,70 +43,58 @@ export default function PhotographerRequestsScreen() {
   }, [searchText]);
   const { requests, counts, error, isLoading, isRefreshing, isLoadingMore, hasMore, refresh, loadMore } =
     usePagedAdminBookings({ status: activeFilter, dateFilter: activeDateFilter, search });
-  const bottomPadding = navHeight + insets.bottom + 24;
+  const { width, fontScale } = useWindowDimensions();
+  const desktop = hasDashboardSidebar(width, fontScale);
+  const table = width / fontScale >= 1180;
+  const dashboard = useMemo(() => createDashboardStyles(width, fontScale), [width, fontScale]);
+  const ui = useMemo(() => createRequestStyles(width, fontScale, table), [width, fontScale, table]);
+  const { unreadCount } = useNotificationUnreadCount();
+  const paddingBottom = insets.bottom + (desktop ? Math.round(Math.min(46, width * 46 / 1920)) : navHeight + 24);
+
   return (
-    <View style={styles.container}>
-      <StatusBar style="light" />
-      <View style={styles.adminRequestsScreenContent}>
-        <AdminBrandHeader
-          textureSource={require('@/assets/images/admin-calendar-banner.png')}
-          topInset={insets.top}
-        />
+    <DashboardNavigation active="requests" desktop={desktop} notifications={unreadCount} styles={dashboard}>
+      <StatusBar style="dark" />
+      <FlatList
+        {...navScroll}
+        style={ui.list}
+        data={requests}
+        keyExtractor={(request) => request.id}
+        initialNumToRender={8}
+        maxToRenderPerBatch={8}
+        windowSize={7}
+        keyboardShouldPersistTaps="handled"
+        refreshing={!isLoading && isRefreshing}
+        onRefresh={refresh}
+        contentContainerStyle={[dashboard.content, ui.content, { paddingBottom }]}
+        ListHeaderComponent={<View>
+          <Text accessibilityRole="header" style={dashboard.title}>Booking Requests</Text>
+          <Text style={dashboard.subtitle}>Review and manage client booking requests.</Text>
+          {error ? <Text accessibilityRole="alert" style={ui.message}>{error}</Text> : null}
 
-        <View style={[styles.adminRequestsPanel, { paddingHorizontal: 0, paddingTop: 0 }]}>
-          <FlatList
-            {...navScroll}
-            style={{ flex: 1 }}
-            data={requests}
-            keyExtractor={(request) => request.id}
-            initialNumToRender={8}
-            maxToRenderPerBatch={8}
-            windowSize={7}
-            keyboardShouldPersistTaps="handled"
-            refreshing={!isLoading && isRefreshing}
-            onRefresh={refresh}
-            contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 25, paddingBottom: bottomPadding }}
-            ItemSeparatorComponent={() => <View style={{ height: 12 }} />}
-            ListHeaderComponent={<View style={{ paddingBottom: 8 }}>
-          <Text style={styles.adminRequestsTitle}>Booking Requests</Text>
-          <Text style={styles.adminRequestsSubtitle}>Review and manage client booking requests.</Text>
-          {error ? <Text accessibilityRole="alert" style={styles.adminRequestsEmptyText}>{error}</Text> : null}
-
-          <ScrollView horizontal showsHorizontalScrollIndicator={false}
-            style={styles.adminRequestsStatusFilterScroller}
-            contentContainerStyle={styles.adminRequestsFilterRow}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={ui.filters}>
             {filterOptions.map((filter) => {
-              const isActive = activeFilter === filter;
-              const count = counts?.[filter];
-
+              const selected = activeFilter === filter;
               return (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: isActive }}
-                  key={filter}
+                <Pressable key={filter} accessibilityRole="button" accessibilityState={{ selected }}
                   onPress={() => setActiveFilter(filter)}
-                  style={({ pressed }) => [
-                    styles.adminRequestsFilterPill,
-                    isActive && styles.activeAdminRequestsFilterPill,
-                    pressed && { opacity: 0.82 },
-                  ]}>
-                  <Text style={[styles.adminRequestsFilterText, isActive && styles.activeAdminRequestsFilterText]}>
-                    {formatFilterLabel(filter)} ({count ?? '—'})
+                  style={({ pressed }) => [ui.statusButton, selected && ui.active, pressed && dashboard.pressed]}>
+                  <Text style={[ui.label, selected && ui.inverse]}>
+                    {formatFilterLabel(filter)} ({counts?.[filter] ?? '—'})
                   </Text>
                 </Pressable>
               );
             })}
           </ScrollView>
 
-          <View style={styles.adminRequestsSearchRow}>
-            <View style={styles.adminRequestsSearchBox}>
+          <View style={ui.searchRow}>
+            <View style={ui.search}>
               <SearchIcon />
               <TextInput
                 accessibilityLabel="Search booking requests"
                 onChangeText={setSearchText}
-                placeholder="Search client name, service, date..."
-                placeholderTextColor="rgba(76, 94, 118, 0.7)"
-                style={styles.adminRequestsSearchInput}
+                placeholder={width / fontScale < 450 ? 'Search bookings...' : 'Search bookings, clients, or services...'}
+                placeholderTextColor="#545454"
+                style={ui.input}
                 value={searchText}
               />
             </View>
@@ -111,84 +102,117 @@ export default function PhotographerRequestsScreen() {
               accessibilityLabel={`Filter by date: ${formatDateFilterLabel(activeDateFilter)}`}
               accessibilityRole="button"
               onPress={() => setActiveDateFilter(getNextDateFilter(activeDateFilter))}
-              style={({ pressed }) => [
-                styles.adminRequestsFilterButton,
-                activeDateFilter !== 'all' && styles.activeAdminRequestsDateFilterButton,
-                pressed && { opacity: 0.82 },
-              ]}>
+              style={({ pressed }) => [ui.filterIcon, activeDateFilter !== 'all' && ui.active, pressed && dashboard.pressed]}>
               <FilterIcon active={activeDateFilter !== 'all'} />
             </Pressable>
           </View>
 
-          <View style={[styles.adminRequestsDateFilterScroller, styles.adminRequestsDateFilterRow]}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={ui.dateFilters}>
             {dateFilterOptions.map((filter) => {
-              const isActive = activeDateFilter === filter;
-
+              const selected = activeDateFilter === filter;
               return (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: isActive }}
-                  key={filter}
+                <Pressable key={filter} accessibilityRole="button" accessibilityState={{ selected }}
                   onPress={() => setActiveDateFilter(filter)}
-                  style={({ pressed }) => [
-                    styles.adminRequestsDateFilterPill,
-                    isActive && styles.activeAdminRequestsDateFilterPill,
-                    pressed && { opacity: 0.82 },
-                  ]}>
-                  <Text
-                    style={[
-                      styles.adminRequestsDateFilterText,
-                      isActive && styles.activeAdminRequestsDateFilterText,
-                    ]}>
-                    {formatDateFilterLabel(filter)}
-                  </Text>
+                  style={({ pressed }) => [ui.dateButton, filter === 'all' && ui.allDates,
+                    selected && ui.selectedDate, pressed && dashboard.pressed]}>
+                  <Text style={[ui.label, selected && ui.dateText]}>{formatDateFilterLabel(filter)}</Text>
                 </Pressable>
               );
             })}
-          </View>
+          </ScrollView>
 
+          {table && <View style={ui.heading}>
+            <View style={ui.details}>
+              <View style={ui.client}><Text style={[ui.label, ui.firstLabel]}>Client</Text></View>
+              <Text style={[ui.label, ui.service]}>Service</Text>
+              <Text style={[ui.label, ui.appointment]}>Requested Date &amp; Time</Text>
+              <Text style={[ui.label, ui.requested]}>Date Requested</Text>
+              <Text style={[ui.label, ui.status]}>Status</Text>
+            </View>
+            <Text style={[ui.label, ui.actions]}>Actions</Text>
           </View>}
-            ListEmptyComponent={<Text style={styles.adminRequestsEmptyText}>{isLoading
-              ? 'Loading booking requests...' : error ? '' : 'No booking requests found.'}</Text>}
-            ListFooterComponent={hasMore ? <Pressable accessibilityRole="button"
-              disabled={isLoadingMore || isRefreshing} onPress={() => { void loadMore(); }}
-              style={{ padding: 18, alignItems: 'center' }}>
-              <Text style={styles.adminRequestsEmptyText}>{isLoadingMore ? 'Loading more…' : 'Load more'}</Text>
-            </Pressable> : null}
-            renderItem={({ item: request, index }) => (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`View booking for ${request.clientName}`}
-                key={request.id}
-                onPress={() => router.push(`/photographer/requests/${request.id}` as never)}
-                style={({ pressed }) => [styles.adminRequestListCard, pressed && { opacity: 0.86 }]}>
-                <Image
-                  contentFit="cover"
-                  source={request.packageImageUrl ? { uri: request.packageImageUrl } : requestThumbs[index % requestThumbs.length]}
-                  style={styles.adminRequestListImage}
-                />
-                <View style={styles.adminRequestListCopy}>
-                  <Text style={styles.adminRequestListName}>{request.clientName}</Text>
-                  <Text style={styles.adminRequestListPackage}>{request.packageName}</Text>
-                <View style={[styles.adminRequestStatusPill, getStatusPillStyle(request.status)]}>
-                  <Text style={[styles.adminRequestStatusText, getStatusTextStyle(request.status)]}>
-                    {formatFilterLabel(request.status)}
-                  </Text>
-                </View>
-                  <Text style={styles.adminRequestListDate}>{formatRequestMeta(request)}</Text>
-                </View>
-                <ChevronRight />
-              </Pressable>
-            )}
-          />
+        </View>}
+        ListEmptyComponent={<Text style={[table && ui.entry, ui.message]}>{isLoading
+          ? 'Loading booking requests...' : error ? '' : 'No booking requests found.'}</Text>}
+        ListFooterComponentStyle={ui.footer}
+        ListFooterComponent={hasMore ? <Pressable accessibilityRole="button"
+          disabled={isLoadingMore || isRefreshing} onPress={() => { void loadMore(); }}
+          style={ui.loadMore}>
+          <Text style={[ui.label, ui.dateText]}>{isLoadingMore ? 'Loading more…' : 'Load more'}</Text>
+        </Pressable> : <View />}
+        renderItem={({ item, index }) => <RequestRow request={item} index={index} ui={ui} table={table} />}
+      />
+    </DashboardNavigation>
+  );
+}
+
+const dateRequested = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+const timeRequested = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
+
+function RequestRow({ request, index, ui, table }: {
+  request: AdminBookingRequest; index: number; ui: RequestStyles; table: boolean;
+}) {
+  const created = request.createdAt ? new Date(request.createdAt) : null;
+  const pending = request.status === 'pending';
+  const path = `/photographer/requests/${request.id}`;
+  const view = () => router.push(path as never);
+  const actions = pending ? (['view', 'confirm', 'reject'] as const) : (['view'] as const);
+
+  return (
+    <View style={ui.entry}>
+      <View style={ui.row}>
+        <Pressable accessibilityRole="button" accessibilityLabel={`View booking for ${request.clientName}`}
+          onPress={view} style={({ pressed }) => [ui.details, pressed && { opacity: 0.82 }]}>
+          <View style={ui.client}>
+            <Image contentFit="cover" style={ui.image}
+              source={request.packageImageUrl ? { uri: request.packageImageUrl } : requestThumbs[index % requestThumbs.length]} />
+            <View style={ui.copy}>
+              <Text style={ui.strong}>{request.clientName}</Text>
+              <Text style={ui.secondary} numberOfLines={2}>{request.clientEmail}</Text>
+            </View>
+          </View>
+          <View style={ui.service}>
+            <Text style={ui.strong}>{request.serviceName}</Text>
+            {request.packageName !== request.serviceName && <Text style={ui.secondary}>{request.packageName}</Text>}
+          </View>
+          <View style={ui.appointment}>
+            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
+              <Path d="M2 5h20v16H2zM7 2v6m10-6v6M2 10h20" stroke="#142C4C" strokeWidth={1.6} />
+            </Svg>
+            <View style={ui.copy}>
+              <Text style={ui.strong}>{formatShortBookingDate(request.bookingDate)}</Text>
+              <Text style={ui.secondary}>{formatBookingTimeRange(request.startTime, request.endTime)}</Text>
+            </View>
+          </View>
+          <View style={ui.requested}>
+            {!table && <Text style={ui.secondary}>Date Requested</Text>}
+            {created && Number.isFinite(created.getTime()) ? <>
+              <Text style={ui.secondary}>{dateRequested.format(created)}</Text>
+              <Text style={ui.secondary}>{timeRequested.format(created)}</Text>
+            </> : <Text style={ui.secondary}>—</Text>}
+          </View>
+          <View style={ui.status}>
+            <View style={[ui.pill, pending ? ui.pending : getStatusPillStyle(request.status)]}>
+              <Text style={[ui.pillText, pending ? ui.pendingText : getStatusTextStyle(request.status)]}>
+                {formatFilterLabel(request.status)}
+              </Text>
+            </View>
+          </View>
+        </Pressable>
+        <View style={ui.actions}>
+          {actions.map((action) => (
+            <Pressable key={action} accessibilityRole="button"
+              onPress={action === 'view' ? view : () => router.push(`${path}?review=${action}` as never)}
+              style={({ pressed }) => [ui.action, ui[action], pressed && { opacity: 0.82 }]}>
+              <Text style={[ui.label, action === 'confirm' && ui.inverse, action === 'reject' && ui.rejectText]}>
+                {action === 'view' ? 'View' : action === 'confirm' ? 'Confirm' : 'Reject'}
+              </Text>
+            </Pressable>
+          ))}
         </View>
       </View>
     </View>
   );
-}
-
-function formatRequestMeta(request: AdminBookingRequest) {
-  return `${formatShortBookingDate(request.bookingDate)}\n${formatBookingTimeRange(request.startTime, request.endTime)}`;
 }
 
 function getStatusPillStyle(status: BookingStatus) {
@@ -232,11 +256,11 @@ function formatDateFilterLabel(filter: DateFilter) {
     case 'tomorrow':
       return 'Tomorrow';
     case 'thisWeek':
-      return 'This week';
+      return 'This Week';
     case 'upcoming':
       return 'Upcoming';
     default:
-      return 'All dates';
+      return 'All Dates';
   }
 }
 
@@ -248,8 +272,8 @@ function getNextDateFilter(currentFilter: DateFilter) {
 function SearchIcon() {
   return (
     <Svg width={22} height={22} viewBox="0 0 22 22" fill="none">
-      <Circle cx={9.8} cy={9.8} r={6.3} stroke="#142C4C" strokeWidth={2} />
-      <Path d="M14.5 14.5L19 19" stroke="#142C4C" strokeLinecap="round" strokeWidth={2} />
+      <Circle cx={9.8} cy={9.8} r={6.3} stroke="#545454" strokeWidth={1.6} />
+      <Path d="M14.5 14.5L19 19" stroke="#545454" strokeLinecap="round" strokeWidth={1.6} />
     </Svg>
   );
 }
@@ -258,19 +282,11 @@ function FilterIcon({ active = false }: { active?: boolean }) {
   return (
     <Svg width={25} height={25} viewBox="0 0 25 25" fill="none">
       <Path
-        d="M5 7H20M8 12.5H17M10.5 18H14.5"
-        stroke={active ? '#ffffff' : '#8AA3C3'}
+        d="M1 7H24M5 12.5H20M9 18H16"
+        stroke={active ? '#ffffff' : '#69717A'}
         strokeLinecap="round"
-        strokeWidth={2}
+        strokeWidth={1.25}
       />
-    </Svg>
-  );
-}
-
-function ChevronRight() {
-  return (
-    <Svg width={24} height={24} viewBox="0 0 24 24" fill="none">
-      <Path d="M9 5.5L15 12L9 18.5" stroke="#111111" strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} />
     </Svg>
   );
 }

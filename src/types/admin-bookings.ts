@@ -7,6 +7,7 @@ export type AdminBookingRequest = {
   serviceCategory?: ServiceCategory | null;
   assignedEventTeam?: { name: string; members: string[] };
   bookingDate: string;
+  createdAt?: string | null;
   clientAvatarUrl?: string | null;
   clientEmail: string;
   clientId: string;

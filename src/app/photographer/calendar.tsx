@@ -7,17 +7,18 @@ import { Pressable, RefreshControl, ScrollView, Text, View, useWindowDimensions 
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 
-import { AdminBrandHeader } from "@/components/admin-brand-header";
+import { DashboardNavigation } from '@/components/admin-dashboard-navigation';
+import { useNotificationUnreadCount } from '@/hooks/use-notification-unread-count';
+import { createDashboardStyles, hasDashboardSidebar } from '@/styles/admin-dashboard.styles';
+import { calendarColors, createAdminCalendarStyles, type AdminCalendarStyles } from '@/styles/admin-calendar.styles';
 import { useAdminCalendarMonth } from "@/hooks/use-admin-calendar";
 import {
   addMonthsToMonthPrefix,
   buildCalendarGridDays,
-  formatCalendarMonthLabel,
   getClampedDateInMonth,
   getMonthPrefix,
 } from "@/services/calendar";
 import { getStudioDateTime } from '@/services/calendar-date-guards';
-import { photographerStyles as styles } from "@/styles/photographer.styles";
 import { type CalendarDaySummary } from "@/types/calendar";
 
 const weekDays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -28,14 +29,17 @@ export default function PhotographerCalendarScreen() {
   const navScroll = useNavScroll();
   const insets = useSafeAreaInsets();
   const { width, fontScale } = useWindowDimensions();
-  const stackPickers = width / fontScale < 300;
+  const desktop = hasDashboardSidebar(width, fontScale);
+  const dashboard = useMemo(() => createDashboardStyles(width, fontScale), [width, fontScale]);
+  const styles = useMemo(() => createAdminCalendarStyles(width, fontScale, desktop), [width, fontScale, desktop]);
+  const { unreadCount } = useNotificationUnreadCount();
   const [{ calendarMonth, selectedDate }, setSelection] = useState(() => {
     const date = getStudioDateTime().date;
     return { calendarMonth: getMonthPrefix(date), selectedDate: date };
   });
   const [openPicker, setOpenPicker] = useState<'month' | 'year' | null>(null);
   const { items: daySummaries, error, isLoading, isRefreshing, refresh } = useAdminCalendarMonth(calendarMonth);
-  const bottomPadding = navHeight + insets.bottom + 24;
+  const bottomPadding = insets.bottom + (desktop ? 38 : navHeight + 24);
   const calendarDays = useMemo(
     () => buildCalendarGridDays(calendarMonth, true),
     [calendarMonth],
@@ -77,112 +81,91 @@ export default function PhotographerCalendarScreen() {
     });
 
   return (
-    <View style={[styles.container, styles.adminCurvedHeaderScreen]}>
-      <StatusBar style="light" />
-      <AdminBrandHeader
-        textureSource={require("@/assets/images/admin-calendar-banner.png")}
-        topInset={insets.top}
-      />
-      <View style={styles.adminCalendarSurface}>
-        <ScrollView
-          {...navScroll}
-          alwaysBounceVertical
-          contentContainerStyle={[
-            styles.adminCalendarContent,
-            { paddingBottom: bottomPadding },
-          ]}
-          showsVerticalScrollIndicator={false}
-          refreshControl={<RefreshControl refreshing={isRefreshing} onRefresh={() => { void refresh(); }} />}
-        >
-          <View style={styles.calendarHeaderRow}>
-            <View>
-              <Text style={styles.adminPageTitle}>Calendar</Text>
-              <Text style={styles.adminPageSubtitle}>Manage your schedule.</Text>
+    <DashboardNavigation active="calendar" desktop={desktop} notifications={unreadCount} styles={dashboard}>
+      <StatusBar style="dark" />
+      <ScrollView
+        {...navScroll}
+        style={styles.scroll}
+        alwaysBounceVertical
+        contentContainerStyle={[
+          dashboard.content,
+          styles.content,
+          { paddingBottom: bottomPadding },
+        ]}
+        showsVerticalScrollIndicator={false}
+        refreshControl={<RefreshControl refreshing={isRefreshing} onRefresh={() => { void refresh(); }} />}
+      >
+        <View style={styles.header}>
+          <Text accessibilityRole="header" style={dashboard.title}>Calendar</Text>
+          <Text style={dashboard.subtitle}>Manage your schedule.</Text>
+        </View>
+
+        {isLoading || error ? (
+          <Text accessibilityLiveRegion="polite" style={dashboard.subtitle}>
+            {error ?? 'Loading schedule...'}
+          </Text>
+        ) : null}
+
+        <View style={styles.calendarMonthCard}>
+          <View style={styles.calendarMonthHeader}>
+            <Pressable
+              accessibilityLabel="Previous month"
+              accessibilityRole="button"
+              hitSlop={10}
+              onPress={() => changeMonth(-1)}
+              style={styles.calendarArrowButton}
+            >
+              <ChevronLeft />
+            </Pressable>
+            <View style={styles.calendarPickerGroup}>
+              <Pressable
+                accessibilityLabel="Select month"
+                accessibilityRole="button"
+                accessibilityState={{ expanded: openPicker === 'month' }}
+                hitSlop={5}
+                onPress={() => setOpenPicker((current) => current === 'month' ? null : 'month')}
+                style={styles.calendarPickerPill}
+              >
+                <Text style={styles.calendarMonthText}>
+                  {months[Number(calendarMonth.slice(5, 7)) - 1]}
+                </Text>
+                <ChevronDown />
+              </Pressable>
+              <Pressable
+                accessibilityLabel="Select year"
+                accessibilityRole="button"
+                accessibilityState={{ expanded: openPicker === 'year' }}
+                hitSlop={5}
+                onPress={() => setOpenPicker((current) => current === 'year' ? null : 'year')}
+                style={styles.calendarPickerPill}
+              >
+                <Text style={styles.calendarMonthText}>
+                  {getCalendarYear(calendarMonth)}
+                </Text>
+                <ChevronDown />
+              </Pressable>
             </View>
+            <Pressable
+              accessibilityLabel="Next month"
+              accessibilityRole="button"
+              hitSlop={10}
+              onPress={() => changeMonth(1)}
+              style={styles.calendarArrowButton}
+            >
+              <ChevronRight />
+            </Pressable>
           </View>
 
-          {isLoading || error ? (
-            <Text accessibilityLiveRegion="polite" style={styles.adminPageSubtitle}>
-              {error ?? 'Loading schedule...'}
-            </Text>
-          ) : null}
-
-          <View style={styles.calendarMonthCard}>
-            <View style={styles.calendarMonthHeader}>
-              <Pressable
-                accessibilityLabel="Previous month"
-                accessibilityRole="button"
-                hitSlop={10}
-                onPress={() => changeMonth(-1)}
-                style={styles.calendarArrowButton}
-              >
-                <ChevronLeft />
-              </Pressable>
-              <View style={[styles.calendarPickerGroup, stackPickers && { flexDirection: 'column' }]}>
-                <Pressable
-                  accessibilityLabel="Select month"
-                  accessibilityRole="button"
-                  accessibilityState={{ expanded: openPicker === 'month' }}
-                  hitSlop={5}
-                  onPress={() => setOpenPicker((current) => current === 'month' ? null : 'month')}
-                  style={styles.calendarPickerPill}
-                >
-                  <Text style={styles.calendarMonthText}>
-                    {formatCalendarMonthLabel(calendarMonth, "short")}
-                  </Text>
-                  <ChevronDown />
-                </Pressable>
-                <Pressable
-                  accessibilityLabel="Select year"
-                  accessibilityRole="button"
-                  accessibilityState={{ expanded: openPicker === 'year' }}
-                  hitSlop={5}
-                  onPress={() => setOpenPicker((current) => current === 'year' ? null : 'year')}
-                  style={styles.calendarPickerPill}
-                >
-                  <Text style={styles.calendarMonthText}>
-                    {getCalendarYear(calendarMonth)}
-                  </Text>
-                  <ChevronDown />
-                </Pressable>
-              </View>
-              <Pressable
-                accessibilityLabel="Next month"
-                accessibilityRole="button"
-                hitSlop={10}
-                onPress={() => changeMonth(1)}
-                style={styles.calendarArrowButton}
-              >
-                <ChevronRight />
-              </Pressable>
-            </View>
-
-            {openPicker ? (
-              <>
+          {openPicker ? (
+            <>
               <Pressable
                 accessibilityLabel="Close calendar dropdown"
                 accessibilityRole="button"
                 onPress={() => setOpenPicker(null)}
-                style={{ position: 'absolute', top: 77, bottom: 0, left: 0, right: 0, zIndex: 1 }}
+                style={styles.dropdownBackdrop}
               />
-              <View style={{
-                position: 'absolute',
-                top: 65,
-                ...(openPicker === 'month' ? { left: 48 } : { right: 48 }),
-                width: 160,
-                padding: 8,
-                backgroundColor: '#FFFFFF',
-                borderRadius: 10,
-                borderWidth: 1,
-                borderColor: 'rgba(76, 94, 118, 0.25)',
-                zIndex: 2,
-                elevation: 8,
-                shadowColor: '#000000',
-                shadowOffset: { width: 0, height: 4 },
-                shadowOpacity: 0.18,
-                shadowRadius: 8,
-              }}>
-                <Text style={styles.adminPageSubtitle}>Select {openPicker}</Text>
+              <View style={styles.dropdown}>
+                <Text style={styles.dropdownTitle}>Select {openPicker}</Text>
                 <ScrollView nestedScrollEnabled style={{ maxHeight: 220 }}>
                   {pickerOptions.map((option) => (
                     <Pressable
@@ -203,129 +186,125 @@ export default function PhotographerCalendarScreen() {
                   ))}
                 </ScrollView>
               </View>
-              </>
-            ) : null}
+            </>
+          ) : null}
 
-            <View style={styles.calendarGrid}>
-              <View style={styles.calendarWeekRow}>
+          <View style={styles.calendarGrid}>
+            <View style={styles.calendarWeekRow}>
               {weekDays.map((day) => (
                 <Text key={day} style={styles.calendarWeekText}>
                   {day}
                 </Text>
               ))}
-              </View>
-              {Array.from({ length: Math.ceil(calendarDays.length / 7) }, (_, weekIndex) => (
-                <View key={weekIndex} style={styles.calendarWeekRow}>
-                  {calendarDays.slice(weekIndex * 7, weekIndex * 7 + 7).map((calendarDay, index) => {
-                    const date = calendarDay.date;
-                    const isSelected = date === selectedDate;
-                    const daySummary = calendarDay.isCurrentMonth
-                      ? summariesByDate.get(calendarDay.date)
-                      : undefined;
-                    const isUnavailable = Boolean(daySummary?.hasUnavailable);
-                    const isAvailable = Boolean(daySummary?.hasAvailable);
-                    const isBooked = Boolean(daySummary?.hasBooked);
+            </View>
+            {Array.from({ length: Math.ceil(calendarDays.length / 7) }, (_, weekIndex) => (
+              <View key={weekIndex} style={styles.calendarWeekRow}>
+                {calendarDays.slice(weekIndex * 7, weekIndex * 7 + 7).map((calendarDay, index) => {
+                  const date = calendarDay.date;
+                  const isSelected = date === selectedDate;
+                  const daySummary = calendarDay.isCurrentMonth
+                    ? summariesByDate.get(calendarDay.date)
+                    : undefined;
+                  const isUnavailable = Boolean(daySummary?.hasUnavailable);
+                  const isAvailable = Boolean(daySummary?.hasAvailable);
+                  const isBooked = Boolean(daySummary?.hasBooked);
 
-                    return (
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={`${calendarDay.date}${isAvailable ? ', available slots' : ''}${isBooked ? ', booked sessions' : ''}${isUnavailable ? ', unavailable' : ''}`}
-                        accessibilityState={{ selected: isSelected, disabled: !calendarDay.isCurrentMonth }}
-                        disabled={!calendarDay.isCurrentMonth}
-                        key={`${calendarDay.date}-${index}`}
-                        onPress={() => {
-                          if (!calendarDay.isCurrentMonth) return;
+                  return (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`${calendarDay.date}${isAvailable ? ', available slots' : ''}${isBooked ? ', booked sessions' : ''}${isUnavailable ? ', unavailable' : ''}`}
+                      accessibilityState={{ selected: isSelected, disabled: !calendarDay.isCurrentMonth }}
+                      disabled={!calendarDay.isCurrentMonth}
+                      key={`${calendarDay.date}-${index}`}
+                      onPress={() => {
+                        if (!calendarDay.isCurrentMonth) return;
 
-                          setSelection((current) => ({ ...current, selectedDate: date }));
-                        }}
+                        setSelection((current) => ({ ...current, selectedDate: date }));
+                      }}
+                      style={[
+                        styles.calendarDayCell,
+                        isSelected && styles.selectedCalendarDay,
+                      ]}
+                    >
+                      <Text
                         style={[
-                          styles.calendarDayCell,
-                          isSelected && styles.selectedCalendarDay,
+                          styles.calendarDayText,
+                          !calendarDay.isCurrentMonth &&
+                            styles.outsideCalendarDayText,
+                          calendarDay.isCurrentMonth &&
+                            isBooked &&
+                            styles.bookedDayText,
+                          isSelected && styles.selectedDayText,
                         ]}
                       >
-                        <Text
-                          style={[
-                            styles.calendarDayText,
-                            !calendarDay.isCurrentMonth &&
-                              styles.outsideCalendarDayText,
-                            calendarDay.isCurrentMonth &&
-                              isAvailable &&
-                              styles.availableDayText,
-                            calendarDay.isCurrentMonth &&
-                              isBooked &&
-                              styles.bookedDayText,
-                            calendarDay.isCurrentMonth &&
-                              isUnavailable &&
-                              styles.unavailableDayText,
-                            isSelected && styles.selectedDayText,
-                          ]}
-                        >
-                          {calendarDay.day}
-                        </Text>
-                        {calendarDay.isCurrentMonth &&
-                        (isAvailable || isBooked || isUnavailable) ? (
-                          <View style={styles.calendarDots}>
-                            {isAvailable && (
-                              <View
-                                style={[styles.calendarDot, styles.availableDot]}
-                              />
-                            )}
-                            {isBooked && (
-                              <View style={[styles.calendarDot, styles.bookedDot]} />
-                            )}
-                            {isUnavailable && (
-                              <View
-                                style={[styles.calendarDot, styles.unavailableDot]}
-                              />
-                            )}
-                          </View>
-                        ) : (
-                          <View style={styles.calendarDots} />
-                        )}
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              ))}
-            </View>
+                        {calendarDay.day}
+                      </Text>
+                      {calendarDay.isCurrentMonth &&
+                      (isAvailable || isBooked || isUnavailable) ? (
+                        <View style={styles.calendarDots}>
+                          {isAvailable && (
+                            <View
+                              style={[styles.calendarDot, { backgroundColor: calendarColors.available }]}
+                            />
+                          )}
+                          {isBooked && (
+                            <View style={[styles.calendarDot, { backgroundColor: calendarColors.booked }]} />
+                          )}
+                          {isUnavailable && (
+                            <View
+                              style={[styles.calendarDot, { backgroundColor: calendarColors.unavailable }]}
+                            />
+                          )}
+                        </View>
+                      ) : (
+                        <View style={styles.calendarDots} />
+                      )}
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ))}
           </View>
+        </View>
 
-          <View style={styles.calendarLegendRow}>
-            <LegendItem
-              color="#19B18A"
-              label="Available"
-              sublabel="Open for booking"
-            />
-            <LegendItem
-              color="#3B70D5"
-              label="Booked"
-              sublabel="With appointment"
-            />
-            <LegendItem
-              color="#F04B5E"
-              label="Unavailable"
-              sublabel="Not available"
-            />
-          </View>
+        <View style={styles.calendarLegendRow}>
+          <LegendItem
+            styles={styles}
+            color={calendarColors.available}
+            label="Available"
+            sublabel="Open for booking"
+          />
+          <LegendItem
+            styles={styles}
+            color={calendarColors.booked}
+            label="Booked"
+            sublabel="With appointment"
+          />
+          <LegendItem
+            styles={styles}
+            color={calendarColors.unavailable}
+            label="Unavailable"
+            sublabel="Not available"
+          />
+        </View>
 
-          <Pressable
-            accessibilityLabel="View time slots"
-            accessibilityRole="button"
-            onPress={() =>
-              router.push(
-                `/photographer/calendar-slots?date=${selectedDate}` as never,
-              )
-            }
-            style={({ pressed }) => [
-              styles.viewTimeSlotsButton,
-              pressed && { opacity: 0.86 },
-            ]}
-          >
-            <Text style={styles.viewTimeSlotsText}>View Time Slots</Text>
-          </Pressable>
-        </ScrollView>
-      </View>
-    </View>
+        <Pressable
+          accessibilityLabel="View time slots"
+          accessibilityRole="button"
+          onPress={() =>
+            router.push(
+              `/photographer/calendar-slots?date=${selectedDate}` as never,
+            )
+          }
+          style={({ pressed }) => [
+            styles.viewTimeSlotsButton,
+            pressed && { opacity: 0.86 },
+          ]}
+        >
+          <Text style={styles.viewTimeSlotsText}>View Time Slots</Text>
+        </Pressable>
+      </ScrollView>
+    </DashboardNavigation>
   );
 }
 
@@ -334,10 +313,12 @@ function getCalendarYear(monthPrefix: string) {
 }
 
 function LegendItem({
+  styles,
   color,
   label,
   sublabel,
 }: {
+  styles: AdminCalendarStyles;
   color: string;
   label: string;
   sublabel: string;
@@ -358,7 +339,7 @@ function ChevronLeft() {
     <Svg width={24} height={24} viewBox="0 0 24 24" fill="none">
       <Path
         d="M15 5L8 12L15 19"
-        stroke="#4C77A5"
+        stroke="#142C4C"
         strokeLinecap="round"
         strokeLinejoin="round"
         strokeWidth={2.6}
@@ -372,7 +353,7 @@ function ChevronRight() {
     <Svg width={24} height={24} viewBox="0 0 24 24" fill="none">
       <Path
         d="M9 5L16 12L9 19"
-        stroke="#4C77A5"
+        stroke="#142C4C"
         strokeLinecap="round"
         strokeLinejoin="round"
         strokeWidth={2.6}

@@ -1,11 +1,12 @@
 import { Stack, usePathname } from 'expo-router';
-import { Platform, View } from 'react-native';
+import { Platform, View, useWindowDimensions } from 'react-native';
 
 import { BottomNav } from '@/components/bottom-nav';
 import { ClientNavScrollProvider as NavScrollProvider } from '@/components/client-nav-scroll-provider';
 import { PushNotificationBootstrap } from '@/components/push-notification-bootstrap';
 import { useAdminPendingCount } from '@/hooks/use-admin-pending-count';
 import { isBottomNavVisible } from '@/navigation/tab-navigation';
+import { hasDashboardSidebar } from '@/styles/admin-dashboard.styles';
 import { bottomNavStyles } from '@/styles/navigation.styles';
 import { TabScreenMotion } from '@/components/tab-screen-motion';
 import { useReducedMotionPreference } from '@/hooks/use-reduced-motion-preference';
@@ -13,7 +14,10 @@ import { getScreenMotionOptions, isMainTabScreen } from '@/navigation/screen-mot
 
 export default function PhotographerLayout() {
   const pathname = usePathname();
-  const showBottomNav = isBottomNavVisible(pathname);
+  const { width, fontScale } = useWindowDimensions();
+  const dashboardSidebar = (pathname === '/photographer' || pathname === '/photographer/requests' || pathname === '/photographer/calendar')
+    && hasDashboardSidebar(width, fontScale);
+  const showBottomNav = isBottomNavVisible(pathname) && !dashboardSidebar;
   const reduceMotion = useReducedMotionPreference();
 
   return (

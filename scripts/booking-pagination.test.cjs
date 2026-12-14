@@ -275,24 +275,30 @@ test('Paged store scopes both roles on auth and invalidates closed screens on bo
   assert.equal(stores.clientBookingPagesStore.getEntry({}).data, null);
 });
 test('Admin Requests sends status/date/search to the paged hook and renders cards through FlatList', () => {
-  const jsx = (type, props) => ({ type, props }); let query;
+  const jsx = (type, props) => ({ type, props }); let query, width = 1920;
+  const routes = [];
+  const native = { 'react-native': { StyleSheet: { create: styles => styles } } };
   const { default: Screen } = load('src/app/photographer/requests.tsx', {
     'react/jsx-runtime': { jsx, jsxs: jsx },
-    react: { useState: (initial) => [initial, () => {}], useEffect: () => {} },
-    'expo-router': { router: {} }, 'expo-image': { Image: 'Image' }, 'expo-status-bar': {},
-    'react-native': Object.fromEntries(['FlatList','Pressable','ScrollView','Text','TextInput','View'].map((name) => [name,name])),
+    react: { useMemo: fn => fn(), useState: (initial) => [initial, () => {}], useEffect: () => {} },
+    'expo-router': { router: { push: route => routes.push(route) } }, 'expo-image': { Image: 'Image' }, 'expo-status-bar': {},
+    'react-native': { useWindowDimensions: () => ({ width, fontScale: 1 }), ...Object.fromEntries(['FlatList','Pressable','ScrollView','Text','TextInput','View'].map((name) => [name,name])) },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }, 'react-native-svg': {},
     '@/hooks/use-bottom-nav-height': { useBottomNavHeight: () => 70 },
     '@/hooks/use-client-nav-scroll': { useClientNavScroll: () => ({}) },
     '@/hooks/use-paged-admin-bookings': { usePagedAdminBookings: (options) => {
       query = options; return { requests: [booking('one')], counts: { all: 2001, pending: 1500 },
         isLoading: false, isRefreshing: false, hasMore: true, refresh: () => {}, loadMore: () => {} }; } },
-    '@/components/admin-brand-header': {}, '@/services/admin-bookings': { formatShortBookingDate: () => '' },
+    '@/components/admin-dashboard-navigation': { DashboardNavigation: 'Navigation' },
+    '@/hooks/use-notification-unread-count': { useNotificationUnreadCount: () => ({ unreadCount: 5 }) },
+    '@/styles/admin-dashboard.styles': load('src/styles/admin-dashboard.styles.ts', native),
+    '@/styles/admin-requests.styles': load('src/styles/admin-requests.styles.ts', native),
+    '@/services/admin-bookings': { formatShortBookingDate: date => date, formatBookingTimeRange: () => '10 AM - 11 AM' },
     '@/styles/photographer.styles': { photographerStyles: {} },
   });
   const nodes = [];
   const visit = (node) => { if (Array.isArray(node)) return node.forEach(visit); if (!node || typeof node !== 'object') return;
-    nodes.push(node); visit(node.props?.children); visit(node.props?.ListHeaderComponent); };
+    if (typeof node.type === 'function') return visit(node.type(node.props)); nodes.push(node); visit(node.props?.children); visit(node.props?.ListHeaderComponent); };
   visit(Screen());
   assert.equal(query.status, 'pending'); assert.equal(query.dateFilter, 'all');
   const list = nodes.find((node) => node.type === 'FlatList');
@@ -300,6 +306,27 @@ test('Admin Requests sends status/date/search to the paged hook and renders card
   assert.ok(nodes.filter((node) => node.type === 'ScrollView').every((node) => node.props.horizontal));
   const count = nodes.find((node) => node.type === 'Text' && Array.isArray(node.props.children) && node.props.children.includes(1500));
   assert.ok(count, 'Badges use server totals rather than loaded row counts');
+  const item = booking('one', { clientName: 'Client', serviceName: 'Portrait', createdAt: '2026-12-01T12:00:00Z' });
+  for (width of [1920, 1366, 768, 375]) {
+    nodes.length = 0;
+    visit(Screen());
+    assert.equal(nodes[0].props.active, 'requests');
+    assert.equal(nodes[0].props.desktop, width >= 1024);
+    assert.equal(nodes.some(node => node.props?.children === 'Date Requested'), width >= 1180);
+    const render = nodes.find(node => node.type === 'FlatList').props.renderItem;
+    nodes.length = 0;
+    visit(render({ item, index: 0 }));
+    assert.ok(nodes.some(node => node.props?.children === 'Dec 1, 2026'));
+    for (const label of ['View', 'Confirm', 'Reject']) {
+      nodes.find(node => node.type === 'Pressable' && node.props.children.props?.children === label).props.onPress();
+    }
+    assert.deepEqual(routes.splice(0), ['/photographer/requests/one', '/photographer/requests/one?review=confirm',
+      '/photographer/requests/one?review=reject']);
+    nodes.length = 0;
+    visit(render({ item: { ...item, status: 'confirmed', createdAt: undefined }, index: 0 }));
+    assert.ok(nodes.some(node => node.props?.children === '—'));
+    assert.ok(!nodes.some(node => ['Confirm', 'Reject'].includes(node.props?.children)));
+  }
 });
 test('Client collection virtualizes rows, shows global filter totals and owns pull refresh without a parent ScrollView', () => {
   const jsx = (type, props) => ({ type, props });

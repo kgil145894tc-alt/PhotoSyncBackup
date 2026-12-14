@@ -44,13 +44,13 @@ import { type AdminBookingRequest, type BookingStatus } from '@/types/admin-book
 const styles = { ...photographerStyles, ...adminBookingDetailStyles };
 
 export default function PhotographerRequestDetailScreen() {
-  const { id } = useLocalSearchParams<{ id: string | string[] }>();
+  const { id, review } = useLocalSearchParams<{ id: string | string[]; review?: string }>();
   const bookingId = typeof id === 'string' ? id : id?.[0] ?? '';
   const detail = useAdminBookingDetail(bookingId);
-  return <BookingDetailContent key={`${detail.accountVersion}:${detail.accountId}:${bookingId}`} detail={detail} />;
+  return <BookingDetailContent key={`${detail.accountVersion}:${detail.accountId}:${bookingId}`} detail={detail} review={review} />;
 }
 
-function BookingDetailContent({ detail }: { detail: ReturnType<typeof useAdminBookingDetail> }) {
+function BookingDetailContent({ detail, review }: { detail: ReturnType<typeof useAdminBookingDetail>; review?: string }) {
   const navHeight = useBottomNavHeight('admin');
   const insets = useSafeAreaInsets();
   const { width, fontScale } = useWindowDimensions();
@@ -58,7 +58,10 @@ function BookingDetailContent({ detail }: { detail: ReturnType<typeof useAdminBo
   const { booking, isUpdating, isLoading, error } = detail;
   const mounted = useMountedRef();
   const updating = useRef(false);
-  const [isRejectModalVisible, setIsRejectModalVisible] = useState(false);
+  const [decision, setDecision] = useState<'confirm' | 'reject' | false>(
+    review === 'confirm' || review === 'reject' ? review : false,
+  );
+  const confirming = decision === 'confirm';
   const [rejectionReason, setRejectionReason] = useState('');
   const [successModal, setSuccessModal] = useState<Extract<BookingStatus, 'completed' | 'confirmed' | 'rejected'> | null>(null);
   const bottomPadding = navHeight + insets.bottom + 24;
@@ -89,7 +92,7 @@ function BookingDetailContent({ detail }: { detail: ReturnType<typeof useAdminBo
         showAppAlert('Request not updated', result.message ?? 'Please try again.');
         return;
       }
-      setIsRejectModalVisible(false);
+      setDecision(false);
       setRejectionReason('');
       setSuccessModal(status);
     } finally {
@@ -198,7 +201,7 @@ function BookingDetailContent({ detail }: { detail: ReturnType<typeof useAdminBo
                   <Pressable
                     accessibilityRole="button"
                     disabled={!canUpdate}
-                    onPress={() => setIsRejectModalVisible(true)}
+                    onPress={() => setDecision('reject')}
                     style={({ pressed }) => [styles.adminBookingDetailRejectButton, useStackedLayout && styles.stackedItem, (pressed || !canUpdate) && { opacity: 0.82 }]}>
                     <RejectIcon />
                     <Text style={styles.adminBookingDetailRejectText}>{isUpdating ? 'Updating...' : 'Reject Request'}</Text>
@@ -241,25 +244,29 @@ function BookingDetailContent({ detail }: { detail: ReturnType<typeof useAdminBo
         )}
       </ScrollView>
 
-      <Modal animationType="fade" onRequestClose={() => { if (!isUpdating) setIsRejectModalVisible(false); }} transparent visible={isRejectModalVisible}>
+      <Modal animationType="fade" onRequestClose={() => { if (!isUpdating) setDecision(false); }} transparent visible={!!decision && booking?.status === 'pending'}>
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.modalKeyboardAvoider}>
           <View style={[styles.bookingDecisionModalOverlay, { paddingTop: insets.top + 16, paddingBottom: insets.bottom + 16 }]}>
             <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} style={styles.modalScroll} contentContainerStyle={styles.modalScrollContent}>
               <View accessibilityViewIsModal style={styles.bookingDecisionModalCard}>
                 <Pressable
-                  accessibilityLabel="Close reject request modal"
+                  accessibilityLabel="Close booking decision"
                   accessibilityRole="button"
                   disabled={isUpdating}
-                  onPress={() => setIsRejectModalVisible(false)}
+                  onPress={() => setDecision(false)}
                   style={({ pressed }) => [styles.bookingDecisionModalClose, pressed && { opacity: 0.75 }]}>
                   <ModalCloseIcon />
                 </Pressable>
                 <View style={styles.bookingDecisionWarningIconWrap}>
                   <WarningIcon />
                 </View>
-                <Text style={styles.bookingDecisionModalTitle}>Reject this booking request?</Text>
-                <Text style={styles.bookingDecisionModalMessage}>This action cannot be undone.</Text>
-                <TextInput
+                <Text style={styles.bookingDecisionModalTitle}>{confirming ? 'Confirm this booking request?' : 'Reject this booking request?'}</Text>
+                <Text style={styles.bookingDecisionModalMessage}>
+                  {confirming && booking
+                    ? [booking.clientName, booking.serviceName, getBookingDateLabel(booking), getBookingTimeLabel(booking)].join(' · ')
+                    : 'This action cannot be undone.'}
+                </Text>
+                {!confirming && <TextInput
                   accessibilityLabel="Rejection reason"
                   editable={!isUpdating}
                   multiline
@@ -268,13 +275,13 @@ function BookingDetailContent({ detail }: { detail: ReturnType<typeof useAdminBo
                   placeholderTextColor={adminColors.muted}
                   style={styles.bookingDecisionReasonInput}
                   value={rejectionReason}
-                />
+                />}
                 <View style={[styles.bookingDecisionModalActions, fontScale > 1.4 && styles.detailRowStacked]}>
                   <Pressable
                     accessibilityRole="button"
                     disabled={isUpdating}
                     onPress={() => {
-                      setIsRejectModalVisible(false);
+                      setDecision(false);
                       setRejectionReason('');
                     }}
                     style={({ pressed }) => [styles.bookingDecisionCancelButton, fontScale > 1.4 && styles.stackedItem, pressed && { opacity: 0.82 }]}>
@@ -283,9 +290,9 @@ function BookingDetailContent({ detail }: { detail: ReturnType<typeof useAdminBo
                   <Pressable
                     accessibilityRole="button"
                     disabled={!canUpdate}
-                    onPress={() => handleStatusUpdate('rejected', rejectionReason)}
-                    style={({ pressed }) => [styles.bookingDecisionRejectButton, fontScale > 1.4 && styles.stackedItem, (pressed || isUpdating) && { opacity: 0.75 }]}>
-                    <Text style={styles.bookingDecisionRejectText}>{isUpdating ? 'Rejecting...' : 'Reject'}</Text>
+                    onPress={() => confirming ? handleStatusUpdate('confirmed') : handleStatusUpdate('rejected', rejectionReason)}
+                    style={({ pressed }) => [styles.bookingDecisionRejectButton, confirming && { backgroundColor: adminColors.blue }, fontScale > 1.4 && styles.stackedItem, (pressed || isUpdating) && { opacity: 0.75 }]}>
+                    <Text style={styles.bookingDecisionRejectText}>{confirming ? (isUpdating ? 'Confirming...' : 'Confirm') : (isUpdating ? 'Rejecting...' : 'Reject')}</Text>
                   </Pressable>
                 </View>
               </View>

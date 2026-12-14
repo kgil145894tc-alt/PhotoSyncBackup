@@ -634,3 +634,27 @@ test('Confirmation still uses the server service duration and minimum notice ins
     assert.ok(!operations.some((query) => query.payload));
   }
 });
+
+test('Request shortcuts only open review for pending bookings and still require an explicit decision', async () => {
+  const updates = [];
+  const updateStatus = async (...args) => { updates.push(args); return { success: true }; };
+  for (const review of ['confirm', 'reject']) {
+    const params = { id: 'b1', review };
+    const stale = screenHarness({ booking: booking({ status: 'confirmed' }), updateStatus }, undefined, params);
+    assert.equal(stale.render().find(node => node.type === 'Modal').props.visible, false);
+    const screen = screenHarness({ updateStatus }, undefined, params);
+    assert.equal(screen.render().find(node => node.type === 'Modal').props.visible, true);
+    assert.equal(updates.length, 0);
+    if (review === 'reject') {
+      await screen.button('Reject').props.onPress();
+      assert.equal(screen.alerts[0][0], 'Reason required');
+      assert.equal(updates.length, 0);
+      screen.render().find(node => node.props?.accessibilityLabel === 'Rejection reason').props.onChangeText('Booked');
+      await screen.button('Reject').props.onPress();
+      assert.deepEqual(updates.pop(), ['rejected', 'Booked']);
+    } else {
+      await screen.button('Confirm').props.onPress();
+      assert.deepEqual(updates.pop(), ['confirmed', undefined]);
+    }
+  }
+});

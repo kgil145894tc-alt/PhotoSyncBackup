@@ -279,7 +279,7 @@ test('Older requests finishing last cannot evict the most recently visited month
   assert.ok(cache.getSnapshot().entries.nov);
 });
 
-function screenHarness(file, snapshot, dataByMonth = {}) {
+function screenHarness(file, snapshot, dataByMonth = {}, width = 375) {
   const jsx = (type, props) => ({ type, props });
   const selection = [];
   const observedMonths = [];
@@ -303,7 +303,7 @@ function screenHarness(file, snapshot, dataByMonth = {}) {
     },
     'expo-router': { router: { push: (route) => pushedRoutes.push(route), back: () => {} }, useLocalSearchParams: () => ({ date: '2026-10-07' }) },
     'expo-image': { Image: 'Image' }, 'expo-status-bar': { StatusBar: 'StatusBar' },
-    'react-native': { View: 'View', Text: 'Text', Pressable: 'Pressable', ScrollView: 'ScrollView', RefreshControl: 'RefreshControl', Modal: 'Modal', TextInput: 'TextInput', KeyboardAvoidingView: 'KeyboardAvoidingView', Platform: { OS: 'android' }, useWindowDimensions: () => ({ width: 375, fontScale: 1 }) },
+    'react-native': { View: 'View', Text: 'Text', Pressable: 'Pressable', ScrollView: 'ScrollView', RefreshControl: 'RefreshControl', Modal: 'Modal', TextInput: 'TextInput', KeyboardAvoidingView: 'KeyboardAvoidingView', Platform: { OS: 'android' }, useWindowDimensions: () => ({ width, fontScale: 1 }) },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
     'react-native-svg': {}, '@/components/admin-brand-header': {}, '@/components/app-alert': {},
     '@/hooks/use-bottom-nav-height': { useBottomNavHeight: () => 70 },
@@ -318,6 +318,14 @@ function screenHarness(file, snapshot, dataByMonth = {}) {
     '@/services/calendar': { ...services, getCurrentDateString: () => '2026-10-31',
       getCalendarDaySummaries: () => { throw new Error('Screen must not fetch directly'); } },
     '@/styles/photographer.styles': { photographerStyles: {} },
+    '@/components/admin-dashboard-navigation': { DashboardNavigation: 'DashboardNavigation' },
+    '@/hooks/use-notification-unread-count': { useNotificationUnreadCount: () => ({ unreadCount: 3 }) },
+    '@/styles/admin-dashboard.styles': loadModule('src/styles/admin-dashboard.styles.ts', {
+      'react-native': { StyleSheet: { create: styles => styles } },
+    }),
+    '@/styles/admin-calendar.styles': loadModule('src/styles/admin-calendar.styles.ts', {
+      'react-native': { StyleSheet: { create: styles => styles } },
+    }),
     '@/styles/admin-calendar-slots.styles': { adminCalendarSlotsStyles: {} },
     '@/styles/admin-theme': { adminColors: {} },
   });
@@ -406,4 +414,21 @@ test('Time-slot failures never claim the schedule is empty, and cached bookings 
   }).render();
   assert.match(visibleText(cached), /Client A/);
   assert.doesNotMatch(visibleText(cached), /Loading time slots/);
+});
+
+test('Calendar opens the selected day in both desktop and mobile layouts', () => {
+  for (const width of [375, 768, 1920]) {
+    const harness = screenHarness('src/app/photographer/calendar.tsx', readyScreen, {
+      '2026-10': [{ date: '2026-10-20', hasAvailable: true, hasBooked: true, hasUnavailable: true }],
+    }, width);
+    const find = (label) => harness.render().find(node => node.props?.accessibilityLabel === label);
+    const shell = harness.render().find(node => node.type === 'DashboardNavigation');
+    assert.equal(shell.props.active, 'calendar');
+    assert.equal(shell.props.desktop, width >= 1024);
+    const day = '2026-10-20, available slots, booked sessions, unavailable';
+    find(day).props.onPress();
+    assert.equal(find(day).props.accessibilityState.selected, true);
+    find('View time slots').props.onPress();
+    assert.deepEqual(harness.pushedRoutes, ['/photographer/calendar-slots?date=2026-10-20']);
+  }
 });

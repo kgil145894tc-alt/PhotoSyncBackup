@@ -12,6 +12,7 @@ export type BookingRow = {
   service_category?: ServiceCategory | null;
   booking_date: string;
   client_id: string;
+  created_at?: string | null;
   contact_email: string | null;
   contact_name: string | null;
   contact_phone: string | null;
@@ -400,6 +401,7 @@ export function mapBookingRow(row: BookingRow): AdminBookingRequest {
 
   return {
     bookingDate: row.booking_date,
+    createdAt: row.created_at ?? null,
     serviceCategory: row.service_category,
     clientAvatarUrl: row.profiles?.avatar_url ?? null,
     clientEmail: row.contact_email ?? row.profiles?.email ?? 'No email provided',
