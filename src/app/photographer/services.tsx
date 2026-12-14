@@ -1,15 +1,19 @@
 import { useBottomNavHeight } from '@/hooks/use-bottom-nav-height';
 import { useClientNavScroll as useNavScroll } from '@/hooks/use-client-nav-scroll';
+import { router } from 'expo-router';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { StatusBar } from 'expo-status-bar';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, KeyboardAvoidingView, Modal, Platform, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, FlatList, KeyboardAvoidingView, Modal, Platform, Pressable, RefreshControl, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path } from 'react-native-svg';
 
 import { showAppAlert } from '@/components/app-alert';
-import { AdminBrandHeader } from '@/components/admin-brand-header';
+import { DashboardNavigation } from '@/components/admin-dashboard-navigation';
+import { useNotificationUnreadCount } from '@/hooks/use-notification-unread-count';
+import { createDashboardStyles, hasDashboardSidebar } from '@/styles/admin-dashboard.styles';
+import { createAdminServicesStyles, type AdminServicesStyles } from '@/styles/admin-services.styles';
 import { ServicePhotographerSettings } from '@/components/service-photographer-settings';
 import { useAdminServiceCatalog } from '@/hooks/use-admin-service-catalog';
 import { useMountedRef } from '@/hooks/use-mounted-ref';
@@ -59,7 +63,12 @@ function PhotographerServicesContent({ catalog }: { catalog: ReturnType<typeof u
   const [pendingDeletePackage, setPendingDeletePackage] = useState<PackageCatalogItem | null>(null);
   const [pendingDeleteService, setPendingDeleteService] = useState<ServiceCatalogItem | null>(null);
   const [selectedServiceId, setSelectedServiceId] = useState('');
-  const bottomPadding = navHeight + insets.bottom + 24;
+  const { width, fontScale } = useWindowDimensions();
+  const desktop = hasDashboardSidebar(width, fontScale);
+  const dashboard = useMemo(() => createDashboardStyles(width, fontScale), [width, fontScale]);
+  const ui = useMemo(() => createAdminServicesStyles(width, desktop), [width, desktop]);
+  const { unreadCount } = useNotificationUnreadCount();
+  const bottomPadding = (desktop ? 0 : navHeight) + insets.bottom + 24;
   // Admins need inactive records too, so they can edit and reactivate them.
   // Client visibility is still filtered by the client catalog service.
   const selectedService = services.find((service) => service.id === selectedServiceId) ?? services[0] ?? null;
@@ -135,106 +144,102 @@ function PhotographerServicesContent({ catalog }: { catalog: ReturnType<typeof u
   }
 
   return (
-    <View style={[styles.container, styles.adminCurvedHeaderScreen]}>
-      <StatusBar style="light" />
-      <AdminBrandHeader
-        textureSource={require('@/assets/images/admin-calendar-banner.png')}
-        topInset={insets.top}
-      />
-      <View
-        style={[
-          styles.servicesFigmaSurface,
-          { paddingHorizontal: 0, paddingTop: 0 },
-        ]}>
-        <FlatList<PackageCatalogItem | ServiceCatalogItem>
-          key={activeView === 'packages' ? 'packages-' + selectedService?.id : 'categories'}
-          {...navScroll}
-          data={activeView === 'packages' ? visiblePackages : services}
-          extraData={catalog}
-          keyExtractor={(item) => item.id}
-          initialNumToRender={8}
-          maxToRenderPerBatch={8}
-          windowSize={7}
-          alwaysBounceVertical
-          refreshControl={<RefreshControl refreshing={isRefreshing} onRefresh={() => { void refresh(); }} />}
-          contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 17, paddingBottom: bottomPadding }}
-          ItemSeparatorComponent={() => <View style={{ height: activeView === 'packages' ? 15 : 8 }} />}
-          ListHeaderComponent={
-            <>
-            {isLoading || error ? <Text accessibilityLiveRegion="polite" style={styles.servicesCategorySubtitle}>{error ?? 'Loading services...'}</Text> : null}
-            {activeView === 'packages' ? (<View style={styles.servicesPackageHeader}>
-              <Pressable
-                accessibilityLabel="Back to service categories"
-                accessibilityRole="button"
-                hitSlop={12}
-                onPress={() => setActiveView('categories')}
-                style={({ pressed }) => [styles.servicesBackButton, pressed && { opacity: 0.72 }]}>
-                <ServiceBackIcon />
-              </Pressable>
-              <View style={styles.servicesPackageHeaderCopy}>
-                <Text style={styles.servicesPackageTitle}>{selectedService?.name ?? 'Services'}</Text>
-                <Text style={styles.servicesPackageCount}>{formatPackageCount(visiblePackages.length)}</Text>
-                {selectedService && !selectedService.isActive ? (
-                  <Text style={styles.servicesPackageCount}>Service inactive · Hidden from clients</Text>
-                ) : null}
-              </View>
-              <Pressable
-                accessibilityLabel="Add package"
-                accessibilityRole="button"
-                disabled={isLoading || Boolean(error)}
-                onPress={openAddForm}
-                style={({ pressed }) => [styles.servicesFigmaAddButton, pressed && { opacity: 0.84 }]}>
-                <Text style={styles.servicesFigmaAddText}>+</Text>
-              </Pressable>
-            </View>) : (<View style={styles.servicesCategoryIntro}>
-              <Text style={styles.servicesCategoryTitle}>Services</Text>
-              <Text style={styles.servicesCategorySubtitle}>Manage your service categories and packages.</Text>
-              <Pressable
-                accessibilityLabel="Add service category"
-                accessibilityRole="button"
-                disabled={isLoading || Boolean(error)}
-                onPress={openAddForm}
-                style={({ pressed }) => [styles.servicesCategoryAddButton, pressed && { opacity: 0.84 }]}>
-                <Text style={styles.servicesCategoryAddText}>+ Add</Text>
-              </Pressable>
-            </View>)}
-            {activeView === 'packages' && selectedService?.serviceCategory === 'regular' ? (
-              <View style={formStyles.sectionCard}>
-                <Pressable accessibilityRole="button"
-                  accessibilityState={{ expanded: openEligibilityServiceId === selectedService.id }}
-                  onPress={() => setOpenEligibilityServiceId(openEligibilityServiceId === selectedService.id ? null : selectedService.id)}
-                  style={formStyles.categoryOption}>
-                  <Text style={formStyles.categoryText}>Photographer Eligibility</Text>
-                </Pressable>
-                {openEligibilityServiceId === selectedService.id ? (
-                  <ServicePhotographerSettings key={selectedService.id} serviceId={selectedService.id} />
-                ) : null}
-              </View>
-            ) : null}
-            <View style={{ height: 16 }} />
-            </>
-          }
-          renderItem={({ item }) => activeView === 'packages' ? (
-            <AdminPackageItem item={item as PackageCatalogItem} variant="figma"
-              onEdit={() => { setEditingPackage(item as PackageCatalogItem); setIsPackageFormVisible(true); }}
-              onToggle={() => deletePackage(item as PackageCatalogItem)} />
-          ) : (
-            <View>
-              <AdminServiceItem service={item as ServiceCatalogItem}
-                onDelete={() => deleteService(item as ServiceCatalogItem)}
-                onEdit={() => { setEditingService(item as ServiceCatalogItem); setIsServiceFormVisible(true); }}
-                onOpen={() => { setSelectedServiceId(item.id); setActiveView('packages'); }} />
+    <DashboardNavigation active="services" desktop={desktop} notifications={unreadCount} styles={dashboard}>
+      <StatusBar style="dark" />
+      <FlatList<PackageCatalogItem | ServiceCatalogItem>
+        key={activeView === 'packages' ? 'packages-' + selectedService?.id : 'categories'}
+        {...navScroll}
+        style={ui.list}
+        data={activeView === 'packages' ? visiblePackages : services}
+        extraData={catalog}
+        keyExtractor={(item) => item.id}
+        initialNumToRender={8}
+        maxToRenderPerBatch={8}
+        windowSize={7}
+        alwaysBounceVertical
+        refreshControl={<RefreshControl refreshing={isRefreshing} onRefresh={() => { void refresh(); }} />}
+        contentContainerStyle={[dashboard.content, ui.content, { paddingBottom: bottomPadding }]}
+        ItemSeparatorComponent={() => <View style={activeView === 'packages' ? { height: 15 } : ui.rowSpace} />}
+        ListHeaderComponent={
+          <>
+          {isLoading || error ? <Text accessibilityLiveRegion="polite" style={styles.servicesCategorySubtitle}>{error ?? 'Loading services...'}</Text> : null}
+          {activeView === 'packages' ? (<View style={styles.servicesPackageHeader}>
+            <Pressable
+              accessibilityLabel="Back to service categories"
+              accessibilityRole="button"
+              hitSlop={12}
+              onPress={() => setActiveView('categories')}
+              style={({ pressed }) => [styles.servicesBackButton, pressed && { opacity: 0.72 }]}>
+              <ServiceBackIcon />
+            </Pressable>
+            <View style={styles.servicesPackageHeaderCopy}>
+              <Text style={styles.servicesPackageTitle}>{selectedService?.name ?? 'Services'}</Text>
+              <Text style={styles.servicesPackageCount}>{formatPackageCount(visiblePackages.length)}</Text>
+              {selectedService && !selectedService.isActive ? (
+                <Text style={styles.servicesPackageCount}>Service inactive · Hidden from clients</Text>
+              ) : null}
             </View>
-          )}
-          ListEmptyComponent={!isLoading && !error ? (
-            <View style={styles.servicesEmptyPackagesCard}>
-              {activeView === 'packages' ? <EmptyPackagesIcon /> : null}
-              <Text style={styles.servicesEmptyPackagesTitle}>{activeView === 'packages' ? 'No packages yet' : 'No services yet'}</Text>
-              <Text style={styles.servicesEmptyPackagesText}>{activeView === 'packages' ? 'Add a package for this service to show it here.' : 'Add a service category to get started.'}</Text>
+            <Pressable
+              accessibilityLabel="Add package"
+              accessibilityRole="button"
+              disabled={isLoading || Boolean(error)}
+              onPress={openAddForm}
+              style={({ pressed }) => [styles.servicesFigmaAddButton, pressed && { opacity: 0.84 }]}>
+              <Text style={styles.servicesFigmaAddText}>+</Text>
+            </Pressable>
+          </View>) : (<View style={ui.intro}>
+            <Text accessibilityRole="header" style={dashboard.title}>Services</Text>
+            <Text style={dashboard.subtitle}>Manage your service categories and packages.</Text>
+            <Pressable accessibilityRole="link"
+              onPress={() => router.push({ pathname: '/photographer/staff', params: { tab: 'event-team' } })}
+              style={({ pressed }) => [ui.teamLink, pressed && ui.pressed]}>
+              <Text style={ui.label}>Manage Event Teams</Text>
+            </Pressable>
+            <Pressable
+              accessibilityLabel="Add service category"
+              accessibilityRole="button"
+              disabled={isLoading || Boolean(error)}
+              onPress={openAddForm}
+              style={({ pressed }) => [ui.addButton, (pressed || isLoading || !!error) && ui.pressed]}>
+              <Text style={ui.addLabel}>+ Add Service</Text>
+            </Pressable>
+          </View>)}
+          {activeView === 'packages' && selectedService?.serviceCategory === 'regular' ? (
+            <View style={formStyles.sectionCard}>
+              <Pressable accessibilityRole="button"
+                accessibilityState={{ expanded: openEligibilityServiceId === selectedService.id }}
+                onPress={() => setOpenEligibilityServiceId(openEligibilityServiceId === selectedService.id ? null : selectedService.id)}
+                style={formStyles.categoryOption}>
+                <Text style={formStyles.categoryText}>Photographer Eligibility</Text>
+              </Pressable>
+              {openEligibilityServiceId === selectedService.id ? (
+                <ServicePhotographerSettings key={selectedService.id} serviceId={selectedService.id} />
+              ) : null}
             </View>
           ) : null}
-        />
-      </View>
+          <View style={activeView === 'packages' ? { height: 16 } : ui.headerSpace} />
+          </>
+        }
+        renderItem={({ item }) => activeView === 'packages' ? (
+          <AdminPackageItem item={item as PackageCatalogItem} variant="figma"
+            onEdit={() => { setEditingPackage(item as PackageCatalogItem); setIsPackageFormVisible(true); }}
+            onToggle={() => deletePackage(item as PackageCatalogItem)} />
+        ) : (
+          <View>
+            <AdminServiceItem ui={ui} service={item as ServiceCatalogItem}
+              onDelete={() => deleteService(item as ServiceCatalogItem)}
+              onEdit={() => { setEditingService(item as ServiceCatalogItem); setIsServiceFormVisible(true); }}
+              onOpen={() => { setSelectedServiceId(item.id); setActiveView('packages'); }} />
+          </View>
+        )}
+        ListEmptyComponent={!isLoading && !error ? (
+          <View style={styles.servicesEmptyPackagesCard}>
+            {activeView === 'packages' ? <EmptyPackagesIcon /> : null}
+            <Text style={styles.servicesEmptyPackagesTitle}>{activeView === 'packages' ? 'No packages yet' : 'No services yet'}</Text>
+            <Text style={styles.servicesEmptyPackagesText}>{activeView === 'packages' ? 'Add a package for this service to show it here.' : 'Add a service category to get started.'}</Text>
+          </View>
+        ) : null}
+      />
 
       <ServiceFormModal
         key={`service-${editingService?.id ?? 'new'}-${isServiceFormVisible}`}
@@ -273,7 +278,7 @@ function PhotographerServicesContent({ catalog }: { catalog: ReturnType<typeof u
         onDelete={confirmDeletePackage}
         packageItem={pendingDeletePackage}
       />
-    </View>
+    </DashboardNavigation>
   );
 }
 
@@ -368,33 +373,35 @@ function AdminServiceItem({
   onEdit,
   onOpen,
   service,
+  ui,
 }: {
   onDelete: () => void;
   onEdit: () => void;
   onOpen: () => void;
   service: ServiceCatalogItem;
+  ui: AdminServicesStyles;
 }) {
   return (
-    <View style={styles.servicesCategoryFigmaCard}>
+    <View style={ui.card}>
       <Pressable accessibilityRole="button" accessibilityLabel={`${service.name}${service.isActive ? '' : ', inactive'}`}
-        onPress={onOpen} style={styles.servicesCategoryFigmaOpenArea}>
-        <Image contentFit="cover" source={service.image} style={styles.servicesCategoryFigmaImage} />
-        <View style={styles.servicesCategoryFigmaCopy}>
-          <Text style={styles.servicesCategoryFigmaName}>{service.name}</Text>
-          <Text style={styles.servicesCategoryFigmaCount}>
+        onPress={onOpen} style={ui.open}>
+        <Image contentFit="cover" source={service.image} style={ui.thumbnail} />
+        <View style={ui.description}>
+          <Text style={ui.name}>{service.name}</Text>
+          <Text style={ui.detail}>
             {service.serviceCategory ? serviceCategories[service.serviceCategory] : 'Category not set'}
           </Text>
-          <Text style={styles.servicesCategoryFigmaCount}>{formatPackageCount(service.packageCount)}</Text>
+          <Text style={ui.count}>{formatPackageCount(service.packageCount)}</Text>
           {!service.isActive ? (
-            <Text style={styles.servicesCategoryFigmaCount}>Inactive · Edit to enable</Text>
+            <Text style={ui.detail}>Inactive · Edit to enable</Text>
           ) : null}
         </View>
       </Pressable>
-      <View style={styles.servicesCategoryFigmaActions}>
-        <Pressable accessibilityLabel={`Edit ${service.name}`} accessibilityRole="button" style={styles.adminCatalogEditButton} onPress={onEdit}>
+      <View style={ui.actions}>
+        <Pressable accessibilityLabel={`Edit ${service.name}`} accessibilityRole="button" style={({ pressed }) => [ui.edit, pressed && ui.pressed]} onPress={onEdit}>
           <ServiceEditIcon />
         </Pressable>
-        <Pressable accessibilityLabel={`Delete ${service.name}`} accessibilityRole="button" style={styles.adminCatalogDeleteButton} onPress={onDelete}>
+        <Pressable accessibilityLabel={`Delete ${service.name}`} accessibilityRole="button" style={({ pressed }) => [ui.remove, pressed && ui.pressed]} onPress={onDelete}>
           <ServiceDeleteIcon />
         </Pressable>
       </View>

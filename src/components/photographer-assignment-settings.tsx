@@ -2,25 +2,25 @@ import { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { EventTeamManagement } from '@/components/event-team-management';
 import { PhotographerRoster } from '@/components/photographer-roster';
-import { serviceFormStyles as styles } from '@/styles/service-form.styles';
+import { type AdminStaffStyles } from '@/styles/admin-staff.styles';
 
 const tabs = ['Studio Photographers', 'Event Team'] as const;
 
-export function PhotographerAssignmentSettings() {
-  const [tab, setTab] = useState<(typeof tabs)[number]>('Studio Photographers');
+export function PhotographerAssignmentSettings({ initialTab = 'Studio Photographers', ui }: { initialTab?: (typeof tabs)[number]; ui: AdminStaffStyles }) {
+  const [tab, setTab] = useState(initialTab);
 
   return (
-    <View style={[styles.sectionCard, { gap: 12 }]}>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+    <View>
+      <View style={ui.tabs}>
         {tabs.map((label) => (
           <Pressable key={label} accessibilityRole="button" accessibilityState={{ selected: tab === label }}
-            onPress={() => setTab(label)} style={[styles.categoryOption, tab === label && styles.activeCategoryOption]}>
-            <Text style={[styles.categoryText, tab === label && styles.activeCategoryText]}>{label}</Text>
+            onPress={() => setTab(label)} style={({ pressed }) => [ui.tab, tab === label && ui.selectedTab, pressed && ui.pressed]}>
+            <Text style={[ui.label, tab === label && ui.accent]}>{label}</Text>
           </Pressable>
         ))}
       </View>
-      {tab === 'Studio Photographers' ? <PhotographerRoster /> : null}
-      {tab === 'Event Team' ? <EventTeamManagement /> : null}
+      {tab === 'Studio Photographers' ? <PhotographerRoster ui={ui} /> : null}
+      {tab === 'Event Team' ? <EventTeamManagement ui={ui} /> : null}
     </View>
   );
 }

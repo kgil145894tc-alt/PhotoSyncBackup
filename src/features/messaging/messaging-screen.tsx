@@ -4,6 +4,7 @@ import { memo, type ReactNode, useCallback, useEffect, useRef, useState } from '
 import {
   ActivityIndicator, FlatList, KeyboardAvoidingView, Platform, Pressable, Text, TextInput, View, type ViewToken,
 } from 'react-native';
+import Svg, { Path } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
@@ -11,7 +12,8 @@ import {
 } from '@/hooks/use-messaging';
 import { type UserRole } from '@/types/auth';
 import { MESSAGE_MAX_LENGTH, type MessagingConversation, type MessagingDisplayMessage } from '@/types/messaging';
-import { messagingStyles as styles } from './messaging.styles';
+import { AdminMessagingInbox } from './admin-messaging-inbox';
+import { adminThreadStyles as adminStyles, messagingStyles as styles } from './messaging.styles';
 
 const validId = (value: string | undefined) => Boolean(value && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value));
 const firstParam = (value: string | string[] | undefined) => Array.isArray(value) ? value[0] : value;
@@ -97,18 +99,19 @@ function InboxContent({ role, bookingId }: { role: UserRole; bookingId?: string 
     }
   }
   const renderConversation = useCallback(({ item }: { item: MessagingConversation }) => <ConversationRow item={item} onOpen={openConversation} />, [openConversation]);
-  return <MessagingFrame role={role} title="Messages" subtitle={role === 'admin' ? 'Client conversations with your studio.' : 'Your conversation with the studio.'}>
+  if (role === 'admin') return <AdminMessagingInbox inbox={inbox} onOpen={openConversation} onBack={() => closeMessages(role)} />;
+  return <MessagingFrame role={role} title="Messages" subtitle="Your conversation with the studio.">
     <FlatList style={[styles.list, styles.bounded]} contentContainerStyle={styles.inboxContent} data={inbox.items}
       keyExtractor={conversationKey} renderItem={renderConversation} initialNumToRender={12} maxToRenderPerBatch={10} windowSize={7}
       refreshing={!inbox.isLoading && inbox.isRefreshing} onRefresh={inbox.refresh}
       ListHeaderComponent={<View style={{ gap: 10 }}>
-        {role === 'client' ? <Pressable accessibilityRole="button" accessibilityLabel={bookingId ? 'Message studio about this booking' : 'Message studio'} disabled={isOpening}
+        <Pressable accessibilityRole="button" accessibilityLabel={bookingId ? 'Message studio about this booking' : 'Message studio'} disabled={isOpening}
           onPress={() => { void openStudio(); }} style={({ pressed }) => [styles.primary, isOpening && styles.disabled, pressed && styles.pressed]}>
           <Text style={styles.primaryText}>{isOpening ? 'Opening conversation…' : bookingId ? 'Message studio about this booking' : 'Message studio'}</Text>
-        </Pressable> : null}
+        </Pressable>
         {inbox.error || openError ? <Notice text={openError || inbox.error!} onRetry={inbox.refresh} /> : null}
       </View>}
-      ListEmptyComponent={<EmptyState loading={inbox.isLoading} error={inbox.error} title="No conversations yet" description={role === 'admin' ? 'Client inquiries will appear here.' : 'Tap Message studio to ask your first question.'} />}
+      ListEmptyComponent={<EmptyState loading={inbox.isLoading} error={inbox.error} title="No conversations yet" description="Tap Message studio to ask your first question." />}
       ListFooterComponent={inbox.hasMore ? <Pressable accessibilityRole="button" disabled={inbox.isRefreshing} onPress={inbox.loadMore} style={styles.secondary}>
         <Text style={styles.secondaryText}>Load more conversations</Text>
       </Pressable> : null}
@@ -150,19 +153,33 @@ function ConversationContent({ role, accountId, conversationId, bookingId }: { r
     }
     if (sequence > 0) acknowledgeVisible(sequence);
   }, [accountId, acknowledgeVisible]);
-  const renderMessage = useCallback(({ item }: { item: MessagingDisplayMessage }) => <MessageRow message={item} own={item.senderId === accountId} onRetry={thread.retry} />, [accountId, thread.retry]);
-  return <MessagingFrame role={role} title={role === 'client' ? 'PhotoSync Studio' : 'Conversation'} subtitle={bookingId ? 'Messages about your booking. Sent messages are saved by the studio.' : 'Sent messages are saved by the studio.'}>
-    <View style={[styles.surface, styles.bounded]}>
+  const admin = role === 'admin';
+  const renderMessage = useCallback(({ item, index }: { item: MessagingDisplayMessage; index: number }) => {
+    const bubble = <MessageRow message={item} own={item.senderId === accountId} onRetry={thread.retry} admin={admin} />;
+    if (!admin) return bubble;
+    const day = new Date(item.createdAt).toDateString();
+    const previous = thread.messages[index + 1];
+    if (day === 'Invalid Date' || (previous && new Date(previous.createdAt).toDateString() === day)) return bubble;
+    return <View>
+      <View style={adminStyles.day}>
+        <View style={adminStyles.rule} />
+        <Text style={adminStyles.dayLabel}>{day === new Date().toDateString() ? 'Today' : day}</Text>
+        <View style={adminStyles.rule} />
+      </View>
+      {bubble}
+    </View>;
+  }, [accountId, admin, thread.messages, thread.retry]);
+  const content = <View style={admin ? adminStyles.body : [styles.surface, styles.bounded]}>
       {thread.error || thread.storageError ? <View style={styles.toolbar}>
         {thread.error ? <Notice text={thread.error} onRetry={thread.refresh} /> : null}
         {thread.storageError ? <Notice text={thread.storageError} /> : null}
       </View> : null}
-      <View style={styles.row}><View style={styles.copy} />
+      {!admin && <View style={styles.row}><View style={styles.copy} />
         <Pressable accessibilityRole="button" accessibilityLabel="Refresh messages" disabled={thread.isRefreshing || thread.isLoading} onPress={thread.refresh} style={styles.secondary}>
           <Text style={styles.secondaryText}>{thread.isRefreshing ? 'Refreshing…' : 'Refresh'}</Text>
         </Pressable>
-      </View>
-      <FlatList style={styles.list} contentContainerStyle={styles.messageContent} data={thread.messages} inverted
+      </View>}
+      <FlatList style={admin ? adminStyles.list : styles.list} contentContainerStyle={admin ? adminStyles.history : styles.messageContent} data={thread.messages} inverted
         keyExtractor={messageKey} renderItem={renderMessage} initialNumToRender={20} maxToRenderPerBatch={10} windowSize={7}
         keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
         onViewableItemsChanged={onViewableItemsChanged} viewabilityConfig={messageViewabilityConfig}
@@ -171,17 +188,34 @@ function ConversationContent({ role, accountId, conversationId, bookingId }: { r
           <Text style={styles.secondaryText}>{thread.isLoadingMore ? 'Loading…' : 'Load older messages'}</Text>
         </Pressable> : null}
       />
-      {thread.draftLoaded ? <MessageComposer key={conversationId} initialDraft={thread.initialDraft} canSend={thread.canSend}
+      {thread.draftLoaded ? <MessageComposer key={conversationId} initialDraft={thread.initialDraft} canSend={thread.canSend} admin={admin}
         onSaveDraft={thread.saveDraft} onSend={thread.send} /> : <View style={styles.composer}><ActivityIndicator accessibilityLabel="Loading message draft" color="#142C4C" /></View>}
-    </View>
+    </View>;
+  if (admin) return <AdminThreadLayout conversationId={conversationId} content={content}
+    onRefresh={thread.refresh} refreshing={thread.isLoading || thread.isRefreshing} />;
+  return <MessagingFrame role={role} title="PhotoSync Studio"
+    subtitle={bookingId ? 'Messages about your booking. Sent messages are saved by the studio.' : 'Sent messages are saved by the studio.'}>
+    {content}
   </MessagingFrame>;
 }
 
+function AdminThreadLayout({ conversationId, content, onRefresh, refreshing }: {
+  conversationId: string; content: ReactNode; onRefresh: () => void; refreshing: boolean;
+}) {
+  const inbox = useMessagingInbox();
+  return <AdminMessagingInbox inbox={inbox}
+    onOpen={(id) => {
+      if (id !== conversationId) router.replace({ pathname: '/photographer/messages/[id]', params: { id } });
+    }}
+    onBack={() => router.replace('/photographer/messages')}
+    conversation={{ id: conversationId, content, onRefresh, refreshing }} />;
+}
+
 const messageKey = (message: MessagingDisplayMessage) => message.clientSendId;
-const MessageRow = memo(function MessageRow({ message, own, onRetry }: { message: MessagingDisplayMessage; own: boolean; onRetry: (sendId: string) => void }) {
+const MessageRow = memo(function MessageRow({ message, own, onRetry, admin = false }: { message: MessagingDisplayMessage; own: boolean; admin?: boolean; onRetry: (sendId: string) => void }) {
   const status = message.delivery === 'sent' ? 'Sent' : message.delivery === 'sending' ? 'Sending…' : message.delivery === 'queued' ? 'Queued' : 'Failed';
   return <View style={[styles.messageRow, own && styles.ownMessageRow]}>
-    <View style={[styles.bubble, own && styles.ownBubble]}>
+    <View style={[styles.bubble, own && styles.ownBubble, admin && adminStyles.bubble, admin && (own ? adminStyles.outgoing : adminStyles.incoming)]}>
       {message.bookingId ? <Text style={[styles.meta, own && styles.ownMeta]}>About a booking</Text> : null}
       <Text selectable style={[styles.messageBody, own && styles.ownMessageBody]}>{message.body}</Text>
       <View style={styles.messageMeta}>
@@ -198,8 +232,8 @@ const MessageRow = memo(function MessageRow({ message, own, onRetry }: { message
   </View>;
 });
 
-export const MessageComposer = memo(function MessageComposer({ initialDraft, canSend, onSaveDraft, onSend }: {
-  initialDraft: string; canSend: boolean; onSaveDraft: (body: string) => void; onSend: (body: string) => Promise<boolean>;
+export const MessageComposer = memo(function MessageComposer({ initialDraft, canSend, onSaveDraft, onSend, admin = false }: {
+  admin?: boolean; initialDraft: string; canSend: boolean; onSaveDraft: (body: string) => void; onSend: (body: string) => Promise<boolean>;
 }) {
   const [draft, setDraft] = useState(() => truncateMessage(initialDraft));
   const [isSending, setIsSending] = useState(false);
@@ -225,15 +259,17 @@ export const MessageComposer = memo(function MessageComposer({ initialDraft, can
     finally { pending.current = false; if (mounted.current) setIsSending(false); }
   }
   const length = Array.from(draft).length;
-  return <View style={styles.composer}>
+  return <View style={[styles.composer, admin && adminStyles.composer]}>
     {sendError ? <Text accessibilityRole="alert" style={styles.failed}>{sendError}</Text> : null}
     {!canSend ? <Text style={styles.noticeText}>Sending is unavailable. Your draft is kept here.</Text> : null}
     <View style={styles.composerRow}>
-      <TextInput accessibilityLabel="Message" placeholder="Write a message…" placeholderTextColor="#65758B" multiline
-        value={draft} onChangeText={updateDraft} style={styles.input} />
+      <TextInput accessibilityLabel="Message" placeholder={admin ? 'Type a message…' : 'Write a message…'} placeholderTextColor="#65758B" multiline
+        value={draft} onChangeText={updateDraft} style={[styles.input, admin && adminStyles.input]} />
       <Pressable accessibilityRole="button" accessibilityLabel="Send message" disabled={!canSend || isSending || !draft.trim()}
-        onPress={() => { void submit(); }} style={({ pressed }) => [styles.send, (!canSend || isSending || !draft.trim()) && styles.disabled, pressed && styles.pressed]}>
-        <Text style={styles.primaryText}>{isSending ? '…' : 'Send'}</Text>
+        onPress={() => { void submit(); }} style={({ pressed }) => [styles.send, admin && adminStyles.send, (!canSend || isSending || !draft.trim()) && styles.disabled, pressed && styles.pressed]}>
+        {admin && !isSending ? <Svg width={22} height={22} viewBox="0 0 24 24" fill="none" accessible={false}>
+          <Path d="M22 2 8.5 15.5M22 2l-6 20-7.5-6.5L2 8z" stroke="#FFFFFF" strokeWidth={1.6} strokeLinejoin="round" strokeLinecap="round" />
+        </Svg> : <Text style={styles.primaryText}>{isSending ? '…' : 'Send'}</Text>}
       </Pressable>
     </View>
     {length >= MESSAGE_MAX_LENGTH - 200 ? <Text style={styles.meta}>{length}/{MESSAGE_MAX_LENGTH} characters</Text> : null}

@@ -50,3 +50,18 @@ export const messagingStyles = StyleSheet.create({
   disabled: { opacity: 0.5 },
   entry: { width: '100%', backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E0E7F0', borderRadius: 18, padding: 16, marginVertical: 8 },
 });
+
+export const adminThreadStyles = StyleSheet.create({
+  body: { flex: 1, minHeight: 0, backgroundColor: '#FFFFFF' },
+  list: { flex: 1, minHeight: 0 },
+  history: { paddingHorizontal: 18, paddingVertical: 16, flexGrow: 1, justifyContent: 'flex-end' },
+  day: { flexDirection: 'row', alignItems: 'center', gap: 14, marginBottom: 18, marginTop: 8 },
+  rule: { flex: 1, height: 1, backgroundColor: '#D7DFEA' },
+  dayLabel: { color: '#415773', fontFamily: 'Inter', fontSize: 13 },
+  incoming: { backgroundColor: '#EBEFF5', borderColor: '#EBEFF5', borderBottomLeftRadius: 3 },
+  outgoing: { backgroundColor: '#0F6FE4', borderColor: '#0F6FE4', borderBottomRightRadius: 3 },
+  bubble: { maxWidth: '88%', minWidth: 110, paddingHorizontal: 14, paddingVertical: 9, borderRadius: 17 },
+  composer: { paddingHorizontal: 17, paddingVertical: 12 },
+  input: { borderRadius: 22, backgroundColor: '#EBEFF5', minHeight: 44, paddingVertical: 9 },
+  send: { backgroundColor: '#0F6FE4', minWidth: 48, minHeight: 44, borderRadius: 10, padding: 9 },
+});

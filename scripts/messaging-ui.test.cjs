@@ -49,6 +49,7 @@ function harness(options = {}) {
     acknowledgeVisible: (seq) => reads.push(['read', seq]), ...options.thread };
   const react = {
     memo: (component) => component,
+    useMemo: (callback) => callback(),
     useState: (initial) => { const index = cursor++; if (!(index in slots)) slots[index] = typeof initial === 'function' ? initial() : initial;
       return [slots[index], (next) => { slots[index] = typeof next === 'function' ? next(slots[index]) : next; }]; },
     useRef: (initial) => { const index = cursor++; return slots[index] ?? (slots[index] = { current: initial }); },
@@ -67,17 +68,23 @@ function harness(options = {}) {
       canGoBack: () => false, back: () => navigation.push('back') },
       useFocusEffect: (callback) => { focusCallbacks.push(callback); }, useLocalSearchParams: () => options.params ?? {} },
     'expo-status-bar': { StatusBar: 'StatusBar' },
-    'react-native': { ...Object.fromEntries(['ActivityIndicator', 'FlatList', 'KeyboardAvoidingView', 'Pressable', 'Text', 'TextInput', 'View'].map((name) => [name, name])), Platform: { OS: 'android' } },
+    'react-native': { ...Object.fromEntries(['ActivityIndicator', 'FlatList', 'KeyboardAvoidingView', 'Pressable', 'Text', 'TextInput', 'View'].map((name) => [name, name])), Platform: { OS: 'android' }, StyleSheet: { create: styles => styles },
+      useWindowDimensions: () => ({ width: options.width ?? 1920, fontScale: 1 }) },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 24, bottom: 16 }) },
     '@/hooks/use-messaging': hooks, '@/types/messaging': { MESSAGE_MAX_LENGTH: 2000 },
-    './messaging.styles': { messagingStyles: {} },
+    'react-native-svg': {},
+    '@/components/admin-dashboard-navigation': { DashboardNavigation: 'DashboardNavigation' },
+    '@/hooks/use-notification-unread-count': { useNotificationUnreadCount: () => ({ unreadCount: 7 }) },
+    '@/styles/admin-dashboard.styles': { hasDashboardSidebar: width => width >= 1024, createDashboardStyles: () => ({}) },
+    './messaging.styles': { messagingStyles: {}, adminThreadStyles: {} },
   };
-  const module = load('src/features/messaging/messaging-screen.tsx', imports);
+  const admin = load('src/features/messaging/admin-messaging-inbox.tsx', imports);
+  const module = load('src/features/messaging/messaging-screen.tsx', { ...imports, './admin-messaging-inbox': admin });
   const entry = load('src/features/messaging/messaging-entry.tsx', imports);
   const notice = load('src/features/messaging/messaging-pending-notice.tsx', imports);
   const render = (component, props = {}) => { cursor = 0; focusCallbacks.length = 0; return component(props); };
   const byLabel = (tree, label) => nodes(tree).find((node) => node.props?.accessibilityLabel === label);
-  return { ...module, ...entry, ...notice, capability, identity, thread, inbox, reads, navigation, render, byLabel,
+  return { ...module, ...admin, ...entry, ...notice, capability, identity, thread, inbox, reads, navigation, render, byLabel,
     focus: () => focusCallbacks.map((callback) => callback()).filter(Boolean),
     unmount: () => { cleanups.forEach((cleanup) => cleanup()); } };
 }
@@ -223,4 +230,69 @@ test('Logout notice explains actual pending message loss and stays absent with n
   assert.equal(text(flagOff.MessagingPendingNotice()), 'Unsent messages on this device will be removed when you log out.');
   const knownCount = harness({ pending: 1, recoveryHint: true });
   assert.ok(text(knownCount.MessagingPendingNotice()).includes('You have 1 unsent message.'));
+});
+
+test('Admin inbox filters loaded conversations, keeps paging available, and opens the existing route', () => {
+  const items = [
+    { id: threadId, title: 'Maria Santos', unreadCount: 4, lastMessagePreview: 'Portrait session' },
+    { id: 'other', title: 'John Reyes', unreadCount: 0, lastMessagePreview: 'Can I reschedule?' },
+  ];
+  const route = harness({ capability: { role: 'admin' } });
+  const wrapper = route.render(route.MessagingInboxScreen, { role: 'admin' });
+  const entry = route.render(wrapper.type, wrapper.props);
+  for (const width of [375, 1920]) {
+    const view = harness({ width, unread: 4, inbox: { items, hasMore: true } });
+    const readList = () => {
+      const tree = view.render(view.AdminMessagingInbox, { ...entry.props, inbox: view.inbox });
+      assert.equal(tree.props.desktop, width === 1920);
+      assert.equal(tree.props.active, 'messages');
+      return nodes(tree).find(node => node.type === 'FlatList');
+    };
+    let list = readList();
+    assert.equal(list.props.data.length, 2);
+    const search = view.byLabel(list.props.ListHeaderComponent, 'Search messages');
+    search.props.onChangeText(' RESCHEDULE ');
+    assert.equal(readList().props.data[0].id, 'other');
+    search.props.onChangeText('');
+    nodes(readList().props.ListHeaderComponent).find(node => node.type === 'Pressable'
+      && text(node) === 'Unread (4)').props.onPress();
+    list = readList();
+    assert.equal(list.props.data.length, 1);
+    list.props.ListFooterComponent.props.onPress();
+    assert.ok(view.reads.includes('older-inbox'));
+    const row = list.props.renderItem({ item: list.props.data[0] });
+    row.type(row.props).props.onPress();
+    assert.equal(route.navigation.at(-1).pathname, '/photographer/messages/[id]');
+    assert.equal(route.navigation.at(-1).params.id, threadId);
+  }
+});
+
+test('Admin thread uses the selected conversation, keeps history and drafts, and collapses the inbox on phones', () => {
+  const items = [{ id: threadId, title: 'Maria Santos', unreadCount: 0 }];
+  const controller = harness({ capability: { role: 'admin' }, params: { id: threadId },
+    inbox: { items }, thread: { messages: [message()], initialDraft: 'Saved draft' } });
+  const route = controller.render(controller.MessagingConversationScreen, { role: 'admin' });
+  const layout = controller.render(route.type, route.props);
+  const workspace = controller.render(layout.type, layout.props);
+  assert.equal(workspace.props.conversation.id, threadId);
+  const content = workspace.props.conversation.content;
+  assert.equal(nodes(content).find(node => node.type === 'FlatList').props.data.length, 1);
+  assert.equal(nodes(content).find(node => node.type === controller.MessageComposer).props.initialDraft, 'Saved draft');
+  for (const width of [375, 1920]) {
+    const view = harness({ width });
+    const tree = view.render(view.AdminMessagingInbox, workspace.props);
+    assert.equal(text(tree).includes('Maria Santos'), true);
+    const lists = nodes(tree).filter(node => node.type === 'FlatList');
+    assert.equal(lists.length, width === 1920 ? 2 : 1);
+    if (width === 1920) {
+      const row = lists[0].props.renderItem({ item: items[0] });
+      assert.equal(row.type(row.props).props.accessibilityState.selected, true);
+    }
+  }
+  workspace.props.onOpen(threadId);
+  assert.equal(controller.navigation.length, 0);
+  workspace.props.onOpen('other-thread');
+  assert.equal(controller.navigation.at(-1).params.id, 'other-thread');
+  workspace.props.onBack();
+  assert.equal(controller.navigation.at(-1), '/photographer/messages');
 });

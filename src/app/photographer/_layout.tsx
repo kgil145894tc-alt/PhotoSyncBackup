@@ -15,7 +15,8 @@ import { getScreenMotionOptions, isMainTabScreen } from '@/navigation/screen-mot
 export default function PhotographerLayout() {
   const pathname = usePathname();
   const { width, fontScale } = useWindowDimensions();
-  const dashboardSidebar = (pathname === '/photographer' || pathname === '/photographer/requests' || pathname === '/photographer/calendar')
+  const dashboardSidebar = (pathname === '/photographer' || pathname === '/photographer/requests' || pathname === '/photographer/calendar'
+    || pathname === '/photographer/services' || pathname === '/photographer/staff')
     && hasDashboardSidebar(width, fontScale);
   const showBottomNav = isBottomNavVisible(pathname) && !dashboardSidebar;
   const reduceMotion = useReducedMotionPreference();

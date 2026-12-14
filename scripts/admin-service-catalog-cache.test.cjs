@@ -269,19 +269,21 @@ test('Delete confirmation uses the archive API for inactive services as well as 
   assert.equal(harness.render().nodes.find(node => node.type?.name === 'DeleteServiceModal').props.service, null);
 });
 
-function screenHarness(initialCatalog, mutations = {}) {
+function screenHarness(initialCatalog, mutations = {}, width = 375) {
   let currentCatalog = initialCatalog;
   let states = [];
   let index = 0;
   let key;
   const effects = [];
   const alerts = [];
+  const routes = [];
+  const native = { 'react-native': { StyleSheet: { create: styles => styles } } };
   const mounted = { current: true };
   let updates = 0;
   const jsx = (type, props, key) => ({ type, props, key });
   const { default: Screen } = loadModule('src/app/photographer/services.tsx', {
     'react/jsx-runtime': { jsx, jsxs: jsx },
-    react: { useEffect: (effect) => effects.push(effect), useRef: (initial) => {
+    react: { useMemo: callback => callback(), useEffect: (effect) => effects.push(effect), useRef: (initial) => {
       const stateIndex = index++;
       if (!(stateIndex in states)) states[stateIndex] = { current: initial };
       return states[stateIndex];
@@ -290,10 +292,14 @@ function screenHarness(initialCatalog, mutations = {}) {
       if (!(stateIndex in states)) states[stateIndex] = typeof initial === 'function' ? initial() : initial;
       return [states[stateIndex], (value) => { updates++; states[stateIndex] = typeof value === 'function' ? value(states[stateIndex]) : value; }];
     } },
+    'expo-router': { router: { push: route => routes.push(route) } },
     'expo-image': { Image: 'Image' }, 'expo-image-picker': {}, 'expo-status-bar': { StatusBar: 'StatusBar' },
-    'react-native': { View: 'View', Text: 'Text', Pressable: 'Pressable', ScrollView: 'ScrollView', FlatList: 'FlatList', RefreshControl: 'RefreshControl' },
+    'react-native': { useWindowDimensions: () => ({ width, fontScale: 1 }), View: 'View', Text: 'Text', Pressable: 'Pressable', ScrollView: 'ScrollView', FlatList: 'FlatList', RefreshControl: 'RefreshControl' },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }, 'react-native-svg': {},
-    '@/components/app-alert': { showAppAlert: (...args) => alerts.push(args) }, '@/components/admin-brand-header': {},
+    '@/components/app-alert': { showAppAlert: (...args) => alerts.push(args) }, '@/components/admin-dashboard-navigation': { DashboardNavigation: 'DashboardNavigation' },
+    '@/hooks/use-notification-unread-count': { useNotificationUnreadCount: () => ({ unreadCount: 2 }) },
+    '@/styles/admin-dashboard.styles': loadModule('src/styles/admin-dashboard.styles.ts', native),
+    '@/styles/admin-services.styles': loadModule('src/styles/admin-services.styles.ts', native),
     '@/components/service-photographer-settings': { ServicePhotographerSettings: 'ServicePhotographerSettings' },
     '@/types/services': loadModule('src/types/services.ts', {}),
     '@/hooks/use-bottom-nav-height': { useBottomNavHeight: () => 70 },
@@ -327,7 +333,7 @@ function screenHarness(initialCatalog, mutations = {}) {
     effects.forEach((effect) => effect());
     return { nodes, wrapper };
   }
-  return { render, setCatalog: (value) => { currentCatalog = value; }, mounted, alerts, updateCount: () => updates };
+  return { render, routes, setCatalog: (value) => { currentCatalog = value; }, mounted, alerts, updateCount: () => updates };
 }
 const ready = () => ({ ...catalog(), accountId: 'admin-a', isLoading: false, isRefreshing: false, error: null,
   refresh: async () => {}, reconcile: async () => {} });
@@ -466,4 +472,21 @@ test('Photographer eligibility opens inside the selected regular service', () =>
   toggle.props.onPress();
   assert.ok(harness.render().nodes.some((node) =>
     node.type === 'ServicePhotographerSettings' && node.props.serviceId === service.id));
+});
+
+test('Services keeps the Add Service action and links to the existing Event Team editor on desktop and mobile', () => {
+  for (const width of [375, 1920]) {
+    const harness = screenHarness(ready(), {}, width);
+    const { nodes } = harness.render();
+    const shell = nodes.find(node => node.type === 'DashboardNavigation');
+    assert.equal(shell.props.active, 'services');
+    assert.equal(shell.props.desktop, width === 1920);
+    const shortcut = nodes.find(node => node.props?.accessibilityRole === 'link');
+    assert.equal(shortcut.props.children.props.children, 'Manage Event Teams');
+    shortcut.props.onPress();
+    assert.equal(harness.routes[0].pathname, '/photographer/staff');
+    assert.equal(harness.routes[0].params.tab, 'event-team');
+    nodes.find(node => node.props?.accessibilityLabel === 'Add service category').props.onPress();
+    assert.equal(harness.render().nodes.find(node => node.type?.name === 'ServiceFormModal').props.visible, true);
+  }
 });
