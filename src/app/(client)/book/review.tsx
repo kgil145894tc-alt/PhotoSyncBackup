@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import { router } from 'expo-router';
+import { Redirect, router } from 'expo-router';
 import { useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { showAppAlert } from '@/components/app-alert';
@@ -9,7 +9,6 @@ import { useMountedRef } from '@/hooks/use-mounted-ref';
 import {
   clearBookingDraft,
   getBookingDraft,
-  getSelectedPackage,
 } from '@/services/booking-draft';
 import { submitBookingRequest } from '@/services/bookings';
 import { responsiveStyles as styles } from '@/styles/responsive.styles';
@@ -18,7 +17,10 @@ export default function BookingReviewScreen() {
   const submissionPending = useRef(false);
   const mounted = useMountedRef();
   const draft = getBookingDraft();
-  const selectedPackage = getSelectedPackage();
+  const { package: selectedPackage } = draft;
+  if (!selectedPackage) return <Redirect href="/services" />;
+  if (!draft.schedule) return <Redirect href="/book/schedule" />;
+  if (!draft.information) return <Redirect href="/book/information" />;
   const rows = [
     ['Date', draft.schedule?.displayDate ?? 'Not selected'],
     ['Time', draft.schedule?.displayTime ?? 'Not selected'],

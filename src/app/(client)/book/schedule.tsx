@@ -1,4 +1,4 @@
-import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { Redirect, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { type CSSProperties, useCallback, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { showAppAlert } from '@/components/app-alert';
@@ -44,6 +44,16 @@ export default function BookingScheduleScreen() {
     bookingId?: string;
     mode?: string;
   }>();
+  const selectedPackage = getSelectedPackage();
+  if (!selectedPackage) return <Redirect href={mode === 'reschedule' ? '/book' : '/services'} />;
+  return <BookingScheduleForm selectedPackage={selectedPackage} bookingId={bookingId} mode={mode} />;
+}
+
+function BookingScheduleForm({ selectedPackage, bookingId, mode }: {
+  selectedPackage: NonNullable<ReturnType<typeof getSelectedPackage>>;
+  bookingId?: string;
+  mode?: string;
+}) {
   const isRescheduleMode = mode === 'reschedule' && Boolean(bookingId);
   const mounted = useMountedRef();
   const focused = useRef(false);
@@ -54,7 +64,6 @@ export default function BookingScheduleScreen() {
   const todayDate = getStudioDateTime(now).date;
   const [isCheckingAvailability, setIsCheckingAvailability] = useState(false);
   const [isSavingReschedule, setIsSavingReschedule] = useState(false);
-  const selectedPackage = getSelectedPackage();
   const requiredDurationMinutes = selectedPackage.durationMinutes ?? 0;
   const maximumDurationMinutes = selectedPackage.serviceCategory === 'regular' ? 120 : Infinity;
   const bufferMinutes = selectedPackage.bufferMinutes ?? 0;

@@ -34,7 +34,7 @@ export async function submitBookingRequest(): Promise<SubmitBookingResult> {
 
   if (!isUuid(selectedPackage.id) || !isUuid(selectedPackage.serviceId)) {
     return {
-      message: 'Services and packages are still using sample data. Please run the Supabase services/packages SQL first.',
+      message: 'Please choose a package from Services before submitting your booking.',
       success: false,
     };
   }

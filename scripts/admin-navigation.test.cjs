@@ -130,7 +130,8 @@ test('Client Management renders loading, errors, empty search, and server pagina
       useWindowDimensions: () => ({ width: 1024 }), StyleSheet: { create: (value) => value } },
     'react/jsx-runtime': { jsx, jsxs: jsx },
     '@/hooks/use-mounted-ref': {},
-    '@/services/client-directory': { clientDirectoryPageSize: 50 },
+    '@/services/client-directory': { clientDirectoryPageSize: 50,
+      canEditStudioContact: (row) => row.source === 'contact' && row.account_status === 'no_account' },
     '@/styles/photographer.styles': { photographerStyles: {} },
     '@/styles/service-form.styles': { serviceFormStyles: {} },
     '@/styles/admin-theme': theme,
@@ -155,10 +156,17 @@ test('Client Management renders loading, errors, empty search, and server pagina
   assert.ok(hasText(tree, 'Name'));
   assert.ok(hasText(tree, 'Status'));
   assert.ok(!hasText(tree, 'Registration Date'));
-  const clientRow = tree.find((node) => node.props?.accessibilityLabel === 'View or edit Studio Client, Registered');
+  const clientRow = tree.find((node) => node.props?.accessibilityLabel === 'View Studio Client, Registered');
   assert.equal(clientRow?.props?.accessibilityRole, 'button');
   assert.equal(tree.find((node) => node.props?.placeholder === 'Search clients...')?.type, 'TextInput');
   tree.find((node) => node.props?.label === 'Next').props.onPress();
   assert.equal(updates[0][0], 1);
   assert.equal(updates[0][1].index, 1);
+  const expanded = (record) => render({ 4: record.source + record.id, 3: { key: key(''),
+    data: { total: 1, filteredTotal: 1, page: 0, rows: [record] } } });
+  const profile = expanded({ source: 'profile', id: 'client-1', account_status: 'registered' });
+  assert.ok(profile.some((node) => node.type?.name === 'RegisteredClientDetails'));
+  assert.ok(!profile.some((node) => node.type?.name === 'ContactEditor'));
+  const historical = expanded({ source: 'contact', id: 'contact-1', account_status: 'no_account' });
+  assert.ok(historical.some((node) => node.type?.name === 'ContactEditor'));
 });

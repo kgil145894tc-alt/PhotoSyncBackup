@@ -161,7 +161,7 @@ function setupReviewScreen(api, draft) {
       useState: () => [isSubmitting, (value) => { isSubmitting = value; }],
       useRef: (value) => { const index = refCursor++; return refs[index] ??= { current: value }; },
     },
-    'expo-image': { Image: 'Image' }, 'expo-router': { router: { back: () => {}, replace: (route) => routes.push(route) } },
+    'expo-image': { Image: 'Image' }, 'expo-router': { Redirect: 'Redirect', router: { back: () => {}, replace: (route) => routes.push(route) } },
     'react-native': { ActivityIndicator: 'ActivityIndicator', Pressable: 'Pressable', Text: 'Text', View: 'View' },
     '@/components/app-alert': { showAppAlert: (...args) => alerts.push(args) },
     '@/components/mobile-page': { MobilePage: 'MobilePage', FlowSteps: 'FlowSteps' },
@@ -241,4 +241,11 @@ test('Review does not navigate or show an alert after its screen unmounts', asyn
     assert.deepEqual(screen.alerts, []);
     assert.equal(screen.cleared, false);
   }
+});
+
+test('opening booking review without a package returns to the service catalog', () => {
+  const screen = setupReviewScreen({}, {});
+  const { nodes, confirm } = screen.render();
+  assert.equal(nodes.find((node) => node.type === 'Redirect').props.href, '/services');
+  assert.equal(confirm, undefined);
 });

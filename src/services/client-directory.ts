@@ -37,8 +37,13 @@ export async function getClientBookingHistory(profileId: string, offset: number)
   return (data ?? []) as unknown as ClientHistoryBooking[];
 }
 
+export function canEditStudioContact(record: ClientRecord) {
+  return record.source === 'contact' && record.account_status === 'no_account';
+}
+
 export async function updateClientRecord(record: ClientRecord, name: string, phone: string, email: string) {
   if (!supabase) throw new Error('PhotoSync is not connected.');
+  if (!canEditStudioContact(record)) throw new Error('Registered clients edit their own profile.');
   const { error } = await supabase.rpc('update_client_record', {
     p_id: record.id, p_source: record.source, p_full_name: name.trim(),
     p_phone: phone.trim(), p_email: email.trim(),

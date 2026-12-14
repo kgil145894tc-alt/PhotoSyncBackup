@@ -77,7 +77,9 @@ export function useClientBookingCalendar({ month, date, durationMinutes, bufferM
   const loadSlots = useCallback((forceSettings = false) => loadSlotsForDate(date, forceSettings), [date, loadSlotsForDate]);
   const slotKey = `${date}:${durationMinutes}:${bufferMinutes}:${serviceCategory ?? ""}:${excludedBookingId ?? ""}:${serviceId ?? ""}`;
   const summaries = useFocusedCalendarRead(month, loadMonth, 'Couldn’t load the calendar. Please try again.');
-  const slots = useFocusedCalendarRead(slotKey, loadSlots, 'Couldn’t check availability. Please try again.');
+  const slots = useFocusedCalendarRead(slotKey, loadSlots, serviceCategory === 'regular'
+    ? 'Couldn’t check photographer availability for this date. Try again or contact the studio.'
+    : 'Couldn’t check availability. Please try again.');
   return { daySummaries: summaries.items, monthError: summaries.error, retryMonth: summaries.retry,
     timeSlots: slots.items, slotKey, slotsError: slots.error, isSlotsLoading: slots.isLoading,
     loadSlotsForDate, refreshSlots: slots.refresh, retrySlots: slots.retry };

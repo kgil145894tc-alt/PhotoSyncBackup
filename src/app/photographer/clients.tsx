@@ -18,6 +18,8 @@ import {
 import { adminColors } from '@/styles/admin-theme';
 import { photographerStyles as styles } from '@/styles/photographer.styles';
 
+type ClientImportMode = 'registered' | 'contacts';
+
 export default function PhotographerClientsScreen() {
   const insets = useSafeAreaInsets();
   const navHeight = useBottomNavHeight('admin');
@@ -26,7 +28,7 @@ export default function PhotographerClientsScreen() {
   const scrollView = useRef<ScrollView>(null);
   const [total, setTotal] = useState<number>();
   const working = useRef(false);
-  const [busy, setBusy] = useState<'reading' | 'importing' | null>(null);
+  const [busy, setBusy] = useState<'reading' | ClientImportMode | null>(null);
   const [file, setFile] = useState<{ name: string; prepared: PreparedClientImport } | null>(null);
   const [results, setResults] = useState<ClientImportResult[] | null>(null);
   const [directoryRevision, setDirectoryRevision] = useState(0);
@@ -53,13 +55,13 @@ export default function PhotographerClientsScreen() {
     }
   }
 
-  async function applyImport() {
+  async function applyImport(mode: ClientImportMode) {
     if (!file || !mounted.current || working.current || results) return;
     working.current = true;
-    setBusy('importing');
+    setBusy(mode);
     setError('');
     try {
-      const outcome = await importClientProfiles(file.prepared, true);
+      const outcome = await importClientProfiles(file.prepared, mode === 'registered');
       if (mounted.current) {
         setResults(outcome);
         setDirectoryRevision((value) => value + 1);
@@ -87,7 +89,7 @@ export default function PhotographerClientsScreen() {
 
           <View style={clientStyles.importSection}>
             <Text accessibilityRole="header" style={styles.adminDashboardSectionTitle}>Import Clients</Text>
-            <Text style={styles.listMeta}>Upload a CSV or Excel file to add or update existing client profiles.</Text>
+            <Text style={styles.listMeta}>Upload a CSV or Excel file to import registered clients or studio contacts.</Text>
             <View style={clientStyles.uploadArea}>
               <Svg width={28} height={28} viewBox="0 0 24 24" fill="none" stroke={adminColors.blue}
                 strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -107,10 +109,18 @@ export default function PhotographerClientsScreen() {
                   <Text style={styles.adminDashboardViewAllText}>Remove</Text>
                 </Pressable>
                 {!results ? (
-                  <Pressable accessibilityRole="button" disabled={Boolean(busy)}
-                    style={[styles.actionButton, clientStyles.submit, busy && clientStyles.disabled]} onPress={() => void applyImport()}>
-                    <Text style={styles.actionText}>{busy === 'importing' ? 'Importing…' : 'Import Clients'}</Text>
-                  </Pressable>
+                  <>
+                    <Pressable accessibilityRole="button" disabled={Boolean(busy)}
+                      style={[styles.actionButton, clientStyles.submit, busy && clientStyles.disabled]}
+                      onPress={() => void applyImport('registered')}>
+                      <Text style={styles.actionText}>{busy === 'registered' ? 'Importing…' : 'Import Clients'}</Text>
+                    </Pressable>
+                    <Pressable accessibilityRole="button" disabled={Boolean(busy)}
+                      style={[styles.actionButton, styles.secondaryActionButton, clientStyles.submit, busy && clientStyles.disabled]}
+                      onPress={() => void applyImport('contacts')}>
+                      <Text style={styles.actionText}>{busy === 'contacts' ? 'Importing Contacts…' : 'Import as Studio Contacts'}</Text>
+                    </Pressable>
+                  </>
                 ) : null}
               </View>
             ) : null}

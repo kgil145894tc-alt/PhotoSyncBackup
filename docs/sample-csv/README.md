@@ -7,7 +7,7 @@ Both files use the same four headers as the project template. `email` and `full_
 
 ## Before testing a successful import
 
-The Admin Client Management screen uses the `import_registered_client_profiles` RPC. It requires administrator access, the client management SQL migration to be installed, and a case-insensitive match to one existing Supabase Auth account with a **client** profile per email. It does not create accounts. The fictional emails will fail on a live database unless those accounts already exist. To test success, use a copy of the CSV with existing client test-account emails and unused usernames, or usernames already owned by the matching clients, in a staging environment. Existing profiles can be updated by an import.
+The **Import Clients** action uses the `import_registered_client_profiles` RPC. Choose that action for the unmatched-email test cases. It requires administrator access, the client management SQL migration to be installed, and a case-insensitive match to one existing Supabase Auth account with a **client** profile per email. It does not create accounts. The fictional emails will fail on a live database unless those accounts already exist. To test success, use a copy of the CSV with existing client test-account emails and unused usernames, or usernames already owned by the matching clients, in a staging environment. Existing profiles can be updated by an import. To import the fictional records as studio contacts without Auth accounts, choose **Import as Studio Contacts**.
 
 ## Expected invalid rows
 

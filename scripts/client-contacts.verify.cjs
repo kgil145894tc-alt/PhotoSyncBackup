@@ -140,6 +140,30 @@ test('historical clients import without Auth, keep private records, and link onl
     assert.equal(secondPage.filteredTotal, 51);
     assert.ok(!firstPage.rows.some((row) => row.id === secondPage.rows[0].id));
     assert.equal((await directory(999,'@directory.test')).page, 1);
+
+    await db.exec('reset role');
+    await db.exec(sql('supabase-client-directory-profile-ownership.sql'));
+    await db.exec('grant select, update on public.profiles to authenticated');
+    await as(2);
+    await db.query("update public.profiles set full_name='Client Saved Name', phone='09171230000', username='client.saved' where id=$1", [id(2)]);
+    await as(1);
+    const currentProfile = await directory(0, 'client saved name');
+    assert.deepEqual(currentProfile.rows.map(({ id: profileId, source, full_name, phone, username, booking_profile_id }) =>
+      [profileId,source,full_name,phone,username,booking_profile_id]),
+      [[id(2),'profile','Client Saved Name','09171230000','client.saved',id(2)]]);
+    assert.equal((await directory(0, 'Updated Profile')).filteredTotal, 0);
+    const linkedHistorical = await directory(0, 'historical@example.com');
+    assert.deepEqual(linkedHistorical.rows.map((row) => [row.id,row.full_name,row.booking_profile_id]), [[id(3),'Account 3',id(3)]]);
+    const edit = (recordId, source, address) => db.query(
+      "select public.update_client_record($1,$2,'Studio Edited','0203',$3)", [recordId,source,address]);
+    await assert.rejects(() => edit(id(2),'profile','registered@example.com'), {code:'22023'});
+    await assert.rejects(() => edit(historic.id,'contact','historical@example.com'), {code:'22023'});
+    const studioContact = (await directory(0,'51@directory.test')).rows[0];
+    assert.equal(studioContact.account_status,'no_account');
+    await edit(studioContact.id,'contact',studioContact.email);
+    assert.equal((await directory(0,'51@directory.test')).rows[0].full_name,'Studio Edited');
+    await as(2);
+    await assert.rejects(() => edit(studioContact.id,'contact',studioContact.email), {code:'42501'});
   } finally {
     await db.close();
   }

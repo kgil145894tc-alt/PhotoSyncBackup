@@ -35,7 +35,8 @@
     "docs/supabase-roster-management.sql",
     "docs/supabase-photographer-service-settings.sql",
     "docs/supabase-event-team-additional-members.sql",
-    "docs/supabase-client-management.sql"
+    "docs/supabase-client-management.sql",
+    "docs/supabase-client-directory-profile-ownership.sql"
   ],
   "excluded": {
     "docs/supabase-catalog-legacy-deletions.sql": "Historical recovery must never be included in a fresh bootstrap",

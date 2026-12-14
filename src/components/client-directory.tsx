@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { useMountedRef } from '@/hooks/use-mounted-ref';
-import { clientDirectoryPageSize, getClientBookingHistory, getClientDirectoryPage, updateClientRecord, type ClientHistoryBooking, type ClientDirectoryPage, type ClientRecord } from '@/services/client-directory';
+import { canEditStudioContact, clientDirectoryPageSize, getClientBookingHistory, getClientDirectoryPage, updateClientRecord, type ClientHistoryBooking, type ClientDirectoryPage, type ClientRecord } from '@/services/client-directory';
 import { adminColors } from '@/styles/admin-theme';
 import { photographerStyles as styles } from '@/styles/photographer.styles';
 import { serviceFormStyles as form } from '@/styles/service-form.styles';
@@ -27,17 +27,31 @@ export function ClientDirectory({ revision, onTotal, onImport }: {
 
   useFocusEffect(useCallback(() => {
     let active = true;
+    let loading = false;
+    let loaded = false;
     setEditing(null);
-    const timer = setTimeout(() => {
-      void getClientDirectoryPage(index, term).then((page) => {
+
+    async function refreshDirectory() {
+      if (loading) return;
+      loading = true;
+      try {
+        const page = await getClientDirectoryPage(index, term);
         if (!active) return;
+        loaded = true;
         setResult({ key: requestKey, data: page });
         onTotal(page.total);
-      }, () => {
-        if (active) setResult({ key: requestKey, error: 'Could not load client records.' });
-      });
-    }, term ? 220 : 0);
-    return () => { active = false; clearTimeout(timer); };
+      } catch {
+        if (active && !loaded) setResult({ key: requestKey, error: 'Could not load client records.' });
+      } finally {
+        loading = false;
+      }
+    }
+
+    const timer = setTimeout(() => void refreshDirectory(), term ? 220 : 0);
+    const interval = setInterval(() => {
+      if (typeof document === 'undefined' || !document.hidden) void refreshDirectory();
+    }, 15_000);
+    return () => { active = false; clearTimeout(timer); clearInterval(interval); };
   }, [index, onTotal, requestKey, term]));
 
   const goTo = (page: number) => setSelection({ index: page, revision });
@@ -75,21 +89,23 @@ export function ClientDirectory({ revision, onTotal, onImport }: {
       {data?.rows.map((record) => {
         const key = record.source + record.id;
         const expanded = editing === key;
+        const canEdit = canEditStudioContact(record);
         const name = record.full_name ?? record.email ?? 'Client';
         return (
           <View key={key} style={directoryStyles.record}>
             <Pressable accessibilityRole="button" accessibilityState={{ expanded }}
-              accessibilityLabel={`View or edit ${name}, ${accountStatus[record.account_status]}`}
+              accessibilityLabel={`${canEdit ? 'View or edit' : 'View'} ${name}, ${accountStatus[record.account_status]}`}
               style={({ pressed }) => [directoryStyles.row, pressed && directoryStyles.disabled]}
               onPress={() => setEditing(expanded ? null : key)}>
               <Text style={[directoryStyles.rowName, directoryStyles.name]}>{name}</Text>
               <Text style={[styles.listMeta, directoryStyles.status, directoryStyles.statusText]}>{accountStatus[record.account_status]}</Text>
               <Text aria-hidden style={[styles.adminDashboardViewAllText, directoryStyles.chevron]}>{expanded ? '⌄' : '›'}</Text>
             </Pressable>
-            {expanded ? (
+            {expanded && canEdit ? (
               <ContactEditor record={record} onCancel={() => setEditing(null)}
                 onSaved={() => setRefresh((value) => value + 1)} />
             ) : null}
+            {expanded && !canEdit ? <RegisteredClientDetails record={record} /> : null}
           </View>
         );
       })}
@@ -192,6 +208,27 @@ function ClientBookingHistory({ profileId }: { profileId: string }) {
   );
 }
 
+function RegisteredClientDetails({ record }: { record: ClientRecord }) {
+  const [showHistory, setShowHistory] = useState(false);
+  const registeredOn = record.registered_at ? dateFormat.format(new Date(record.registered_at)) : null;
+
+  return (
+    <View style={directoryStyles.details}>
+      <Text selectable style={styles.listMeta}>Email · {record.email ?? '—'}</Text>
+      <Text selectable style={styles.listMeta}>Phone · {record.phone ?? '—'}</Text>
+      {record.username ? <Text selectable style={styles.listMeta}>@{record.username}</Text> : null}
+      {registeredOn ? <Text style={styles.listMeta}>Registered {registeredOn}</Text> : null}
+      {record.booking_profile_id ? (
+        <Pressable accessibilityRole="button" accessibilityState={{ expanded: showHistory }}
+          style={styles.adminDashboardViewAllButton} onPress={() => setShowHistory((value) => !value)}>
+          <Text style={styles.adminDashboardViewAllText}>{showHistory ? 'Hide booking history' : 'View booking history'}</Text>
+        </Pressable>
+      ) : null}
+      {showHistory && record.booking_profile_id ? <ClientBookingHistory profileId={record.booking_profile_id} /> : null}
+    </View>
+  );
+}
+
 function ContactEditor({ record, onCancel, onSaved }: {
   record: ClientRecord; onCancel: () => void; onSaved: () => void;
 }) {
@@ -201,12 +238,9 @@ function ContactEditor({ record, onCancel, onSaved }: {
   const [email, setEmail] = useState(record.email ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [showHistory, setShowHistory] = useState(false);
-  const registeredOn = record.registered_at ? dateFormat.format(new Date(record.registered_at)) : null;
-  const canEditEmail = record.source === 'contact' && record.account_status === 'no_account';
 
   async function save() {
-    if (busy || !name.trim() || (canEditEmail && !email.trim())) return;
+    if (busy || !name.trim() || !email.trim()) return;
     setBusy(true);
     setError('');
     try {
@@ -221,27 +255,16 @@ function ContactEditor({ record, onCancel, onSaved }: {
 
   return (
     <View style={directoryStyles.details}>
-      {registeredOn ? <Text style={styles.listMeta}>Registered {registeredOn}</Text> : null}
-      {record.email && !canEditEmail ? <Text selectable style={styles.listMeta}>{record.email}</Text> : null}
       {record.username ? <Text style={styles.listMeta}>@{record.username}</Text> : null}
-      {record.booking_profile_id ? (
-        <Pressable accessibilityRole="button" accessibilityState={{ expanded: showHistory }}
-          style={styles.adminDashboardViewAllButton} onPress={() => setShowHistory((value) => !value)}>
-          <Text style={styles.adminDashboardViewAllText}>{showHistory ? 'Hide booking history' : 'View booking history'}</Text>
-        </Pressable>
-      ) : null}
-      {showHistory && record.booking_profile_id ? <ClientBookingHistory profileId={record.booking_profile_id} /> : null}
       <Text style={form.label}>Full name</Text>
       <TextInput accessibilityLabel="Full name" style={form.selectInput} value={name} maxLength={150} editable={!busy} onChangeText={setName} />
       <Text style={form.label}>Phone</Text>
       <TextInput accessibilityLabel="Phone" style={form.selectInput} value={phone} maxLength={40} editable={!busy} onChangeText={setPhone} keyboardType="phone-pad" />
-      {canEditEmail ? <>
-        <Text style={form.label}>Email</Text>
-        <TextInput accessibilityLabel="Email" style={form.selectInput} value={email} maxLength={254} editable={!busy}
-          onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" />
-      </> : null}
+      <Text style={form.label}>Email</Text>
+      <TextInput accessibilityLabel="Email" style={form.selectInput} value={email} maxLength={254} editable={!busy}
+        onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" />
       {error ? <Text accessibilityRole="alert" style={[styles.listMeta, { color: adminColors.red }]}>{error}</Text> : null}
-      <Pressable accessibilityRole="button" style={styles.actionButton} disabled={busy || !name.trim()} onPress={() => void save()}>
+      <Pressable accessibilityRole="button" style={styles.actionButton} disabled={busy || !name.trim() || !email.trim()} onPress={() => void save()}>
         <Text style={styles.actionText}>{busy ? 'Saving…' : 'Save contact'}</Text>
       </Pressable>
       <Pressable accessibilityRole="button" style={styles.adminDashboardViewAllButton} disabled={busy} onPress={onCancel}>

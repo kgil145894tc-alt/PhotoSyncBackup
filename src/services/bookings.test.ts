@@ -358,6 +358,17 @@ describe("Booking submission tests", () => {
     expect(result.message).toBe("Please enter a valid phone number.");
   });
 
+  it("blocks an invalid package ID before checking or saving a regular slot", async () => {
+    setupValidBookingSubmission({ packageOverrides: { id: "invalid" } });
+
+    const result = await submitBookingRequest();
+
+    expect(result.success).toBe(false);
+    expect(result.message).toMatch(/choose a package/);
+    expect(getBookablePackage).not.toHaveBeenCalled();
+    expect(checkRegularBookingWindow).not.toHaveBeenCalled();
+  });
+
   it("rejects a booking when the package uses sample IDs", async () => {
     getBookingDraft.mockReturnValue({
       package: {
@@ -381,7 +392,7 @@ describe("Booking submission tests", () => {
 
     expect(result.success).toBe(false);
     expect(result.message).toBe(
-      "Services and packages are still using sample data. Please run the Supabase services/packages SQL first.",
+      "Please choose a package from Services before submitting your booking.",
     );
   });
 

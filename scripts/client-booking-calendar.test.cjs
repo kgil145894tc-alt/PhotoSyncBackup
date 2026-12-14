@@ -79,6 +79,7 @@ function fixture(options = {}) {
     useEffect: (callback, deps) => effect('effect', callback, deps),
   };
   const routerApi = {
+    Redirect: 'Redirect',
     useFocusEffect: callback => effect('focus', callback, [callback]),
     useLocalSearchParams: () => state.params ?? {},
     router: { push: route => state.navigation.push(['push', route]), replace: route => state.navigation.push(['replace', route]) },
@@ -143,6 +144,7 @@ function fixture(options = {}) {
   }
   function render(commitEffects = true) {
     cursor = 0; dirty = false; tree = Screen();
+    if (typeof tree.type === 'function') tree = tree.type(tree.props);
     if (commitEffects) commit();
     return nodesIn(tree);
   }
@@ -542,4 +544,27 @@ test('An availability error pauses automatic date selection until retry', async 
   f.render();
   await f.settle();
   assert.deepEqual(optionIds(f), ['2026-10-09-9', '2026-10-09-11']);
+});
+
+test('Regular availability failure blocks Continue and retry displays verified half-hour slots', async () => {
+  const f = await initial({
+    now: '2026-12-14T02:00:00Z',
+    package: { id: 'solo', serviceId: 'self-portrait', serviceCategory: 'regular', durationMinutes: 30, bufferMinutes: 30 },
+    loadSlots: async () => { throw new Error('private database error'); },
+  });
+  assert.match(f.text, /Couldn’t check photographer availability/);
+  assert.doesNotMatch(f.text, /private database error|No available time slots/);
+  assert.equal(findButton(f, 'Continue').props.disabled, true);
+  f.state.loadSlots = () => [{ id: 'solo-9', status: 'available', startTime: '09:00:00', endTime: '09:30:00' }];
+  findButton(f, 'Try again').props.onPress();
+  await f.settle();
+  const request = f.state.calls.at(-1)[2];
+  assert.equal(request.serviceId, 'self-portrait');
+  assert.equal(request.serviceCategory, 'regular');
+  assert.equal(request.date, '2026-12-15');
+  assert.equal(request.durationMinutes + request.bufferMinutes, 60);
+  assert.deepEqual(optionIds(f), ['solo-9']);
+  chooseTime(f);
+  await findButton(f, 'Continue').props.onPress();
+  assert.equal(f.state.schedules[0].endTime, '09:30:00');
 });

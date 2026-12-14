@@ -63,12 +63,31 @@ export async function getAvailableRegularBookingWindowIds(
     p_excluded_booking_id: excludedBookingId ?? null,
     p_windows: windows.map(({ id, startTime, endTime }) => ({ id, start_time: startTime, end_time: endTime })),
   };
-  const { data, error } = await (serviceId
-    ? supabase.rpc('get_service_regular_booking_availability', { ...args, p_service_id: serviceId })
-    : supabase.rpc('get_regular_booking_availability', args));
+  if (serviceId) {
+    const { data, error } = await supabase.rpc('get_service_regular_booking_availability', {
+      ...args, p_service_id: serviceId,
+    });
+    if (!error) return readAvailableWindowIds(data);
+    if (error.code !== 'PGRST202') throw error;
 
+    // The service settings migration installs both the RPC and regular_position.
+    // A stale RPC cache on an upgraded studio must never bypass its eligibility rules.
+    const { error: schemaError } = await supabase.from('photographers').select('regular_position').limit(0);
+    if (schemaError?.code !== '42703' || !schemaError.message.includes('regular_position')) {
+      throw schemaError ?? error;
+    }
+  }
+
+  const { data, error } = await supabase.rpc('get_regular_booking_availability', args);
   if (error) throw error;
-  return new Set(data as string[] | null);
+  return readAvailableWindowIds(data);
+}
+
+function readAvailableWindowIds(data: unknown): Set<string> {
+  if (!Array.isArray(data) || !data.every((id) => typeof id === 'string')) {
+    throw new Error('The studio returned an invalid availability response.');
+  }
+  return new Set(data);
 }
 
 export async function checkRegularBookingWindow(

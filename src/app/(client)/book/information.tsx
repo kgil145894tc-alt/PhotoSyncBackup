@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+import { Redirect, router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
 import { showAppAlert } from '@/components/app-alert';
@@ -12,7 +12,15 @@ import { getMyProfile } from '@/services/profile';
 import { getStudioSettings } from '@/services/studio-settings';
 import { responsiveStyles as styles } from '@/styles/responsive.styles';
 export default function BookingInformationScreen() {
-  const savedInformation = getBookingDraft().information;
+  const draft = getBookingDraft();
+  if (!draft.package) return <Redirect href="/services" />;
+  if (!draft.schedule) return <Redirect href="/book/schedule" />;
+  return <BookingInformationForm savedInformation={draft.information} />;
+}
+
+function BookingInformationForm({ savedInformation }: {
+  savedInformation: ReturnType<typeof getBookingDraft>['information'];
+}) {
   const [fullName, setFullName] = useState(savedInformation?.fullName ?? '');
   const [email, setEmail] = useState(savedInformation?.email ?? '');
   const [phone, setPhone] = useState(savedInformation?.phone ?? '');

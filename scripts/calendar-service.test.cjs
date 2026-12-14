@@ -219,3 +219,41 @@ test('Regular Preferred Time uses staffed capacity and leaves studio closures of
   });
   assert.equal(slots[0].startTime, '13:00:00');
 });
+
+test('Regular half-hour sessions reserve preparation time and only show staffed starts', async () => {
+  const { api } = setup({
+    availabilityError: true,
+    regularAvailability: async (date, windows, buffer, excluded, serviceId) => {
+      assert.equal(date, '2026-12-15');
+      assert.equal(serviceId, 'self-portrait');
+      assert.equal(excluded, undefined);
+      assert.equal(buffer, 30);
+      // Closing time is 17:00. The final half-hour session must finish by 16:30.
+      const last = windows.at(-1);
+      assert.equal(last.startTime, '16:00:00');
+      assert.equal(last.endTime, '16:30:00');
+      assert.ok(windows.some(slot => slot.startTime === '09:00:00'));
+      return new Set([last.id]);
+    },
+  });
+  const slots = await api.getClientBookableSlotsForDate({
+    date: '2026-12-15', durationMinutes: 30, bufferMinutes: 30,
+    serviceCategory: 'regular', serviceId: 'self-portrait', throwOnError: true,
+  });
+  assert.equal(slots.length, 1);
+  assert.equal(slots[0].startTime, '16:00:00');
+});
+
+test('Large events use active bookings for the full event without consulting regular photographers', async () => {
+  const { api } = setup({
+    bookedRows: [{ id: 'busy', start_time: '08:00:00', end_time: '09:00:00' }],
+    regularAvailability: () => assert.fail('Unexpected regular capacity lookup'),
+  });
+  const slots = await api.getClientBookableSlotsForDate({
+    date: '2026-12-15', durationMinutes: 420, bufferMinutes: 30,
+    serviceCategory: 'large_event', serviceId: 'event', throwOnError: true,
+  });
+  assert.equal(slots.length, 1);
+  assert.equal(slots[0].startTime, '09:30:00');
+  assert.equal(slots[0].endTime, '16:30:00');
+});

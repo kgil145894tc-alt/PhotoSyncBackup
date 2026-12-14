@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import { router } from 'expo-router';
+import { Redirect, router } from 'expo-router';
 import { Text, View } from 'react-native';
 import { MobilePage } from '@/components/mobile-page';
 import { MotionPressable } from '@/components/motion-pressable';
@@ -7,6 +7,7 @@ import { getSelectedPackage } from '@/services/booking-draft';
 import { responsiveStyles as styles } from '@/styles/responsive.styles';
 export default function BookScreen() {
   const selectedPackage = getSelectedPackage();
+  if (!selectedPackage) return <Redirect href="/services" />;
   return (
     <MobilePage title="PhotoSync">
       <Image
