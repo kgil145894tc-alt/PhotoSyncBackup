@@ -377,7 +377,7 @@ function nodesIn(tree) {
   visit(tree);
   return nodes;
 }
-function screenHarness(file, initial = {}) {
+function screenHarness(file, initial = {}, width = 390) {
   let state = { accountId: 'client-a', sessionKey: 1, ...catalog(), error: null, isLoading: false,
     isRefreshing: false, hasLoaded: true, refresh: async () => {}, ...initial };
   let slug = 'portrait';
@@ -385,19 +385,25 @@ function screenHarness(file, initial = {}) {
   const { default: Screen } = loadModule(file, {
     'react/jsx-runtime': { jsx, jsxs: jsx }, 'expo-image': { Image: 'Image' }, 'expo-status-bar': { StatusBar: 'StatusBar' },
     'expo-router': { useLocalSearchParams: () => ({ slug }), router: { push: (route) => routes.push(route), back: () => routes.push('back') } },
-    'react-native': { Pressable: 'Pressable', RefreshControl: 'RefreshControl', ScrollView: 'ScrollView', FlatList: 'FlatList', Text: 'Text', View: 'View' },
+    'react-native': { Pressable: 'Pressable', RefreshControl: 'RefreshControl', ScrollView: 'ScrollView', FlatList: 'FlatList', Text: 'Text', View: 'View',
+      Platform: { OS: 'web' }, useWindowDimensions: () => ({ width, fontScale: 1 }) },
+    'react-native-svg': { __esModule: true, default: 'Svg', Path: 'Path' },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 20, bottom: 10 }) },
     '@/hooks/use-bottom-nav-height': { useBottomNavHeight: () => 70 },
     '@/hooks/use-client-nav-scroll': { useClientNavScroll: () => ({}) },
+    '@/hooks/use-notification-unread-count': { useNotificationUnreadCount: () => ({ unreadCount: 2 }) },
     '@/hooks/use-client-service-catalog': { useClientServiceCatalog: () => { const key = state.sessionKey; return {
       ...state, isCurrentSession: () => state.sessionKey === key,
       getPackage: (id, serviceId) => state.packages.find((item) => item.id === id && item.serviceId === serviceId) ?? null,
     }; } },
     '@/components/client-catalog-notice': { ClientCatalogNotice: 'ClientCatalogNotice' },
+    '@/components/client-page-chrome': { ClientPageHeader: 'ClientPageHeader', ClientMessagesLauncher: 'ClientMessagesLauncher' },
     '@/components/motion-pressable': { MotionPressable: 'Pressable' },
     '@/components/app-alert': { showAppAlert: (...args) => alerts.push(args) },
     '@/services/booking-draft': { setSelectedPackage: (value) => selections.push(value) },
     '@/styles/responsive.styles': { responsiveStyles: {} },
+    '@/styles/client-services.styles': { clientServicesStyles: {} },
+    '@/navigation/tab-navigation': loadModule('src/navigation/tab-navigation.ts', {}),
   });
   return { render: () => nodesIn(Screen()), setState: (next) => { state = { ...state, ...next }; },
     setSlug: (value) => { slug = value; }, routes, alerts, selections };
@@ -488,6 +494,17 @@ test('Large client catalogs use one virtualized scrolling surface while preservi
   assert.equal(list.props.data.length, 150); assert.equal(list.props.keyExtractor(services[149]), 's149');
   assert.equal(nodes.some(n => n.type === 'ScrollView'), false);
   assert.equal(nodes.filter(n => n.props.accessibilityRole === 'button' && n.props.accessibilityLabel === 'Portrait').length, 8);
+  const desktop = screenHarness('src/app/(client)/services.tsx', { services }, 1440);
+  const desktopNodes = desktop.render();
+  assert.equal(list.props.numColumns, 1);
+  assert.equal(desktopNodes.find(n => n.type === 'FlatList').props.numColumns, 2);
+  const header = desktopNodes.find(n => n.type === 'ClientPageHeader');
+  assert.equal(header.props.active, '/services');
+  assert.equal(header.props.desktop, true);
+  assert.equal(header.props.unreadNotificationCount, 2);
+  desktopNodes.find(n => n.props.accessibilityLabel === 'Portrait').props.onPress();
+  assert.equal(desktop.routes[0].pathname, '/services/[slug]');
+  assert.equal(desktop.routes[0].params.slug, 'slug0');
   const packages = Array.from({ length: 150 }, (_, i) => ({ ...catalog().packages[0], id: `p${i}` }));
   const detail = screenHarness('src/app/(client)/services/[slug].tsx', { packages });
   const packageList = detail.render().find(n => n.type === 'FlatList');

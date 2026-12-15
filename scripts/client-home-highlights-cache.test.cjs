@@ -468,7 +468,7 @@ function homeHarness(cache, { width = 400, platform = 'web', fontScale = 1, mess
     'react-native': { Pressable: 'Pressable', Text: 'Text', View: 'View' },
     'react-native-svg': homeSvg, '@/styles/home.styles': homeStyles,
   });
-  const { default: Home } = loadModule('src/app/(client)/home.tsx', {
+  const imports = {
     'react/jsx-runtime': { jsx, jsxs: jsx }, 'expo-image': { Image: 'Image' }, 'expo-status-bar': { StatusBar: 'StatusBar' },
     'expo-router': { Link: 'Link', router: { push: (route) => navigation.push(route) } },
     'react-native': { Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', View: 'View',
@@ -485,6 +485,10 @@ function homeHarness(cache, { width = 400, platform = 'web', fontScale = 1, mess
       useMessagingUnreadCount: () => 3 },
     '@/navigation/tab-navigation': homeTabs,
     '@/components/home-highlights': { HomeHighlights }, '@/styles/home.styles': homeStyles,
+  };
+  const { default: Home } = loadModule('src/app/(client)/home.tsx', {
+    ...imports,
+    '@/components/client-page-chrome': loadModule('src/components/client-page-chrome.tsx', imports),
   });
   return { hook, render: () => nodesIn(Home()), navigation, notificationRetries: () => notificationRetries };
 }
