@@ -1,10 +1,11 @@
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 
 import Svg, { Circle, Path } from 'react-native-svg';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { adminClientStyles as ui } from '@/styles/admin-clients.styles';
+import { adminClientStyles as ui, clientProfileOverlayStyles as overlay, editClientOverlayStyles as edit } from '@/styles/admin-clients.styles';
 import { useMountedRef } from '@/hooks/use-mounted-ref';
 import { canEditStudioContact, clientDirectoryPageSize, getClientBookingHistory, getClientDirectoryPage, updateClientRecord, type ClientHistoryBooking, type ClientDirectoryPage, type ClientRecord } from '@/services/client-directory';
 import { adminColors } from '@/styles/admin-theme';
@@ -30,6 +31,7 @@ export function ClientDirectory({ revision, onTotal, onImport }: {
   const requestKey = JSON.stringify([index, refresh, revision, term]);
   const current = result?.key === requestKey ? result : undefined;
   const data = current?.data;
+  const viewedClient = data?.rows.find((record) => record.source + record.id === viewing);
 
   useFocusEffect(useCallback(() => {
     let active = true;
@@ -128,7 +130,7 @@ export function ClientDirectory({ revision, onTotal, onImport }: {
                     <View style={[ui.actions, table ? ui.actionColumn : ui.mobileActions]}>
                       <Pressable accessibilityRole="button" accessibilityState={{ expanded: viewing === key }}
                         accessibilityLabel={`View ${name}, ${accountStatus[record.account_status]}`} style={[ui.pill, ui.view, ui.iconAction]}
-                        onPress={() => { setEditing(null); setViewing(viewing === key ? null : key); }}>
+                        onPress={() => { setEditing(null); setViewing(key); }}>
                         <DirectoryIcon name="view" />
                         <Text style={ui.actionText}>View</Text>
                       </Pressable>
@@ -144,7 +146,6 @@ export function ClientDirectory({ revision, onTotal, onImport }: {
                     <ContactEditor record={record} onCancel={() => setEditing(null)}
                       onSaved={() => setRefresh((value) => value + 1)} />
                   ) : null}
-                  {viewing === key ? <RegisteredClientDetails record={record} /> : null}
                 </View>
               );
             })}
@@ -173,6 +174,7 @@ export function ClientDirectory({ revision, onTotal, onImport }: {
           </View>
         ) : null}
       </View>
+      {viewedClient && <ClientProfileOverlay record={viewedClient} onClose={() => setViewing(null)} />}
     </View>
   );
 }
@@ -214,17 +216,102 @@ function PageButton({ label, disabled, selected, onPress }: {
 const directoryStyles = StyleSheet.create({
   toolbar: { alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: 8 },
   pageGroup: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  details: { backgroundColor: adminColors.canvas, borderRadius: 10, padding: 12, marginBottom: 8, gap: 8 },
   disabled: { opacity: 0.45 },
 });
 
-function ClientBookingHistory({ profileId }: { profileId: string }) {
+const profileIconPaths = {
+  user: 'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z',
+  username: 'M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Zm0-4v6a2 2 0 0 0 4 0v-2a8 8 0 1 0-4 7',
+  email: 'M3 5h18v14H3z M3 6l9 7 9-7',
+  phone: 'M7 3H4a1 1 0 0 0-1 1 17 17 0 0 0 17 17 1 1 0 0 0 1-1v-3l-5-2-2 2a13 13 0 0 1-7-7l2-2Z',
+  calendar: 'M4 5h16v16H4z M8 3v4m8-4v4M4 10h16',
+  camera: 'M3 7h4l2-3h6l2 3h4v13H3z M16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z',
+  close: 'm6 6 12 12M18 6 6 18',
+  edit: 'M3 21v-6L16 2l6 6L9 21H3Zm10-16 6 6',
+  check: 'm4 12 5 5L20 6',
+};
+
+function ProfileIcon({ name, size = 18, color }: { name: keyof typeof profileIconPaths; size?: number; color?: string }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none"
+      stroke={color ?? (name === 'camera' ? '#075EBA' : adminColors.ink)} strokeWidth={1.7}
+      strokeLinecap="round" strokeLinejoin="round" accessible={false}>
+      <Path d={profileIconPaths[name]} />
+    </Svg>
+  );
+}
+
+function ClientProfileOverlay({ record, onClose }: { record: ClientRecord; onClose: () => void }) {
+  const { width, fontScale } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const wide = width / fontScale >= 900;
+  const name = record.full_name ?? record.email ?? 'Client';
+  const registeredOn = record.registered_at ? dateFormat.format(new Date(record.registered_at)) : null;
+  const fields = [
+    { label: 'Full Name', value: record.full_name, icon: 'user' },
+    { label: 'Username', value: record.username, icon: 'username' },
+    { label: 'Email', value: record.email, icon: 'email' },
+    { label: 'Phone', value: record.phone, icon: 'phone' },
+    { label: 'Registered On', value: registeredOn, icon: 'calendar' },
+  ] as const;
+
+  return (
+    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+      <View style={[overlay.backdrop, {
+        paddingTop: Math.max(16, insets.top),
+        paddingBottom: Math.max(16, insets.bottom),
+        paddingLeft: Math.max(12, insets.left),
+        paddingRight: Math.max(12, insets.right),
+      }]}>
+        <View accessibilityViewIsModal style={overlay.dialog}>
+          <ScrollView style={overlay.scroll} keyboardShouldPersistTaps="handled">
+            <View style={[overlay.header, wide && overlay.headerWide]}>
+              <Text style={overlay.eyebrow}>Client Profile</Text>
+              <View style={overlay.nameRow}>
+                <Text accessibilityRole="header" style={[overlay.name, wide && overlay.nameWide]}>{name}</Text>
+                <Text style={[overlay.badge, record.account_status === 'registered' && overlay.greenBadge]}>
+                  {accountStatus[record.account_status]}
+                </Text>
+              </View>
+              <Pressable accessibilityRole="button" accessibilityLabel="Close client profile"
+                onPress={onClose} style={({ pressed }) => [overlay.closeButton, pressed && ui.disabled]}>
+                <View style={overlay.closeCircle}><ProfileIcon name="close" size={17} /></View>
+              </Pressable>
+            </View>
+            <View style={[overlay.content, wide && overlay.contentWide]}>
+              <View style={[overlay.panel, wide && overlay.informationWide]}>
+                <View style={overlay.infoHeading}>
+                  <ProfileIcon name="user" size={24} />
+                  <Text accessibilityRole="header" style={overlay.heading}>Client Information</Text>
+                </View>
+                {fields.map(({ label, value, icon }, index) => (
+                  <View key={label} style={[overlay.field, index > 0 && overlay.fieldDivider]}>
+                    <View style={overlay.fieldIcon}><ProfileIcon name={icon} /></View>
+                    <Text style={overlay.fieldLabel}>{label}</Text>
+                    <Text selectable style={overlay.fieldValue}>{value ?? '—'}</Text>
+                  </View>
+                ))}
+              </View>
+              <ClientBookingHistory key={record.booking_profile_id} profileId={record.booking_profile_id}
+                wide={wide} onClose={onClose} />
+            </View>
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+function ClientBookingHistory({ profileId, wide, onClose }: {
+  profileId: string | null; wide: boolean; onClose: () => void;
+}) {
   const [offset, setOffset] = useState(0);
   const [refresh, setRefresh] = useState(0);
   const [result, setResult] = useState<{ key: string; rows?: ClientHistoryBooking[] }>();
   const key = [profileId, offset, refresh].join(':');
-  const current = result?.key === key ? result : null;
+  const current = profileId ? (result?.key === key ? result : null) : { rows: [] };
   useEffect(() => {
+    if (!profileId) return;
     let active = true;
     void getClientBookingHistory(profileId, offset).then(
       (rows) => { if (active) setResult({ key, rows }); },
@@ -232,51 +319,54 @@ function ClientBookingHistory({ profileId }: { profileId: string }) {
     );
     return () => { active = false; };
   }, [key, offset, profileId]);
+  const bookings = current?.rows?.slice(0, 9);
+  const hasNext = (current?.rows?.length ?? 0) > 9;
+
   return (
-    <View style={{ gap: 8 }}>
-      {!current ? <Text style={styles.listMeta}>Loading booking history…</Text> : null}
-      {current && !current.rows ? (
+    <View style={[overlay.panel, overlay.historyPanel, wide && overlay.historyWide]}>
+      <View style={overlay.historyHeader}>
+        <View style={overlay.headingRow}>
+          <View style={overlay.historyHeadingIcon}><ProfileIcon name="calendar" size={25} /></View>
+          <Text accessibilityRole="header" style={overlay.heading}>Booking History</Text>
+        </View>
+        {bookings && !hasNext && (offset === 0 || bookings.length > 0) ? (
+          <Text style={[overlay.badge, overlay.countBadge]}>Total Bookings: {offset + bookings.length}</Text>
+        ) : null}
+      </View>
+      {!current ? <Text accessibilityLiveRegion="polite" style={ui.muted}>Loading booking history…</Text> : null}
+      {current && !bookings ? (
         <>
-          <Text accessibilityRole="alert" style={styles.listMeta}>Could not load booking history.</Text>
+          <Text accessibilityRole="alert" style={ui.muted}>Could not load booking history.</Text>
           <PageButton label="Try again" onPress={() => setRefresh((value) => value + 1)} />
         </>
       ) : null}
-      {current?.rows?.length === 0 ? <Text style={styles.listMeta}>No bookings found.</Text> : null}
-      {current?.rows?.slice(0, 9).map((booking) => (
-        <Pressable key={booking.id} accessibilityRole="link" style={styles.listCard}
-          onPress={() => router.push({ pathname: '/photographer/requests/[id]', params: { id: booking.id } })}>
-          <Text style={styles.listTitle}>{booking.services?.name ?? 'Booking'}</Text>
-          <Text style={styles.listMeta}>{dateFormat.format(new Date(booking.booking_date + 'T00:00:00+08:00'))}
-            {' · '}{booking.start_time.slice(0, 5)}{' · '}{booking.status}</Text>
-        </Pressable>
-      ))}
-      {current?.rows && (offset > 0 || current.rows.length > 9) ? (
+      {bookings?.length === 0 ? <Text style={ui.muted}>No bookings found.</Text> : null}
+      {bookings?.map((booking) => {
+        const statusStyle = booking.status === 'confirmed' ? overlay.greenBadge
+          : booking.status === 'rejected' || booking.status === 'cancelled' ? overlay.redBadge : overlay.grayBadge;
+        return (
+          <Pressable key={booking.id} accessibilityRole="link"
+            style={({ pressed }) => [overlay.booking, pressed && overlay.bookingPressed]}
+            onPress={() => {
+              onClose();
+              router.push({ pathname: '/photographer/requests/[id]', params: { id: booking.id } });
+            }}>
+            <View style={overlay.cameraIcon}><ProfileIcon name="camera" size={31} /></View>
+            <View style={overlay.bookingCopy}>
+              <Text style={overlay.bookingTitle}>{booking.services?.name ?? 'Booking'}</Text>
+              <Text style={ui.muted}>{dateFormat.format(new Date(booking.booking_date + 'T00:00:00+08:00'))}
+                {'  •  '}{booking.start_time.slice(0, 5)}</Text>
+            </View>
+            <Text style={[overlay.badge, overlay.bookingBadge, statusStyle]}>{booking.status.replace(/_/g, ' ')}</Text>
+          </Pressable>
+        );
+      })}
+      {bookings && (offset > 0 || hasNext) ? (
         <View style={directoryStyles.toolbar}>
           <PageButton label="Previous bookings" disabled={!offset} onPress={() => setOffset(offset - 9)} />
-          <PageButton label="Next bookings" disabled={current.rows.length <= 9} onPress={() => setOffset(offset + 9)} />
+          <PageButton label="Next bookings" disabled={!hasNext} onPress={() => setOffset(offset + 9)} />
         </View>
       ) : null}
-    </View>
-  );
-}
-
-function RegisteredClientDetails({ record }: { record: ClientRecord }) {
-  const [showHistory, setShowHistory] = useState(false);
-  const registeredOn = record.registered_at ? dateFormat.format(new Date(record.registered_at)) : null;
-
-  return (
-    <View style={directoryStyles.details}>
-      <Text selectable style={styles.listMeta}>Email · {record.email ?? '—'}</Text>
-      <Text selectable style={styles.listMeta}>Phone · {record.phone ?? '—'}</Text>
-      {record.username ? <Text selectable style={styles.listMeta}>@{record.username}</Text> : null}
-      {registeredOn ? <Text style={styles.listMeta}>Registered {registeredOn}</Text> : null}
-      {record.booking_profile_id ? (
-        <Pressable accessibilityRole="button" accessibilityState={{ expanded: showHistory }}
-          style={styles.adminDashboardViewAllButton} onPress={() => setShowHistory((value) => !value)}>
-          <Text style={styles.adminDashboardViewAllText}>{showHistory ? 'Hide booking history' : 'View booking history'}</Text>
-        </Pressable>
-      ) : null}
-      {showHistory && record.booking_profile_id ? <ClientBookingHistory profileId={record.booking_profile_id} /> : null}
     </View>
   );
 }
@@ -305,23 +395,83 @@ function ContactEditor({ record, onCancel, onSaved }: {
     }
   }
 
+  const { width, fontScale } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const wide = width / fontScale >= 820;
+  const displayName = record.full_name ?? record.email ?? 'Client';
+  const initials = displayName.trim().split(/\s+/).slice(0, 2)
+    .map((word) => Array.from(word)[0]).join('').toUpperCase() || 'C';
+  const canSave = !busy && Boolean(name.trim() && email.trim());
+  const close = () => { if (!busy) onCancel(); };
+  const fields = [
+    { label: 'Full Name', icon: 'user', value: name, onChange: setName, maxLength: 150, keyboard: 'default' },
+    { label: 'Phone', icon: 'phone', value: phone, onChange: setPhone, maxLength: 40, keyboard: 'phone-pad' },
+    { label: 'Email', icon: 'email', value: email, onChange: setEmail, maxLength: 254, keyboard: 'email-address' },
+  ] as const;
+
   return (
-    <View style={directoryStyles.details}>
-      {record.username ? <Text style={styles.listMeta}>@{record.username}</Text> : null}
-      <Text style={form.label}>Full name</Text>
-      <TextInput accessibilityLabel="Full name" style={form.selectInput} value={name} maxLength={150} editable={!busy} onChangeText={setName} />
-      <Text style={form.label}>Phone</Text>
-      <TextInput accessibilityLabel="Phone" style={form.selectInput} value={phone} maxLength={40} editable={!busy} onChangeText={setPhone} keyboardType="phone-pad" />
-      <Text style={form.label}>Email</Text>
-      <TextInput accessibilityLabel="Email" style={form.selectInput} value={email} maxLength={254} editable={!busy}
-        onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" />
-      {error ? <Text accessibilityRole="alert" style={[styles.listMeta, { color: adminColors.red }]}>{error}</Text> : null}
-      <Pressable accessibilityRole="button" style={styles.actionButton} disabled={busy || !name.trim() || !email.trim()} onPress={() => void save()}>
-        <Text style={styles.actionText}>{busy ? 'Saving…' : 'Save contact'}</Text>
-      </Pressable>
-      <Pressable accessibilityRole="button" style={styles.adminDashboardViewAllButton} disabled={busy} onPress={onCancel}>
-        <Text style={styles.adminDashboardViewAllText}>Cancel</Text>
-      </Pressable>
-    </View>
+    <Modal visible transparent animationType="fade" onRequestClose={close}>
+      <View style={[overlay.backdrop, {
+        paddingTop: Math.max(16, insets.top),
+        paddingBottom: Math.max(16, insets.bottom),
+        paddingLeft: Math.max(12, insets.left),
+        paddingRight: Math.max(12, insets.right),
+      }]}>
+        <View accessibilityViewIsModal style={[overlay.dialog, edit.dialog]}>
+          <ScrollView style={overlay.scroll} keyboardShouldPersistTaps="handled">
+            <View style={[edit.header, wide && edit.headerWide]}>
+              <View style={[edit.editIcon, wide && edit.editIconWide]}>
+                <ProfileIcon name="edit" size={wide ? 42 : 26} color="#FFFFFF" />
+              </View>
+              <View style={edit.headerCopy}>
+                <Text accessibilityRole="header" style={[overlay.name, wide && overlay.nameWide]}>Edit Client</Text>
+                <Text style={edit.subtitle}>Update the client’s information</Text>
+              </View>
+              <Pressable accessibilityRole="button" accessibilityLabel="Close edit client"
+                disabled={busy} onPress={close}
+                style={[overlay.closeButton, wide && edit.closeWide, busy && ui.disabled]}>
+                <View style={overlay.closeCircle}><ProfileIcon name="close" size={17} /></View>
+              </Pressable>
+            </View>
+            <View style={[edit.content, wide && edit.contentWide]}>
+              <View style={[edit.summary, wide && edit.summaryWide]}>
+                <View aria-hidden style={[edit.avatar, wide && edit.avatarWide]}>
+                  <Text style={[edit.initials, wide && edit.initialsWide]}>{initials}</Text>
+                </View>
+                <Text style={[edit.contactName, wide && edit.contactNameWide]}>{displayName}</Text>
+                {record.username ? <Text style={edit.username}>@{record.username}</Text> : null}
+                <Text style={[overlay.badge, edit.status]}>{accountStatus[record.account_status]}</Text>
+              </View>
+              <View style={[edit.form, wide && edit.formWide]}>
+                {fields.map(({ label, icon, value, onChange, maxLength, keyboard }) => (
+                  <View key={icon} style={[edit.field, wide && edit.fieldWide]}>
+                    <View style={[edit.fieldHeading, wide && edit.fieldHeadingWide]}>
+                      <View style={edit.fieldIcon}><ProfileIcon name={icon} size={28} /></View>
+                      <Text style={edit.label}>{label}</Text>
+                    </View>
+                    <TextInput accessibilityLabel={label} value={value} maxLength={maxLength} editable={!busy}
+                      style={[edit.input, wide && edit.inputWide]} onChangeText={onChange}
+                      keyboardType={keyboard}
+                      autoCapitalize={icon === 'email' ? 'none' : undefined} />
+                  </View>
+                ))}
+                {error ? <Text accessibilityRole="alert" style={edit.error}>{error}</Text> : null}
+              </View>
+            </View>
+            <View style={[edit.footer, wide && edit.footerWide]}>
+              <Pressable accessibilityRole="button" disabled={busy} onPress={close}
+                style={({ pressed }) => [edit.button, edit.cancel, (pressed || busy) && ui.disabled]}>
+                <Text style={edit.cancelText}>Cancel</Text>
+              </Pressable>
+              <Pressable accessibilityRole="button" disabled={!canSave} onPress={() => void save()}
+                style={({ pressed }) => [edit.button, edit.save, (pressed || !canSave) && ui.disabled]}>
+                <ProfileIcon name="check" size={22} color="#FFFFFF" />
+                <Text style={edit.saveText}>{busy ? 'Saving…' : 'Save Changes'}</Text>
+              </Pressable>
+            </View>
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
   );
 }
