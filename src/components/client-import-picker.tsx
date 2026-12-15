@@ -1,19 +1,21 @@
 import { getDocumentAsync } from 'expo-document-picker';
 import { Directory, File, Paths } from 'expo-file-system';
-import { Pressable, Text } from 'react-native';
+import { type ReactNode } from 'react';
+import { Pressable, Text, View } from 'react-native';
 
 import { type ClientImportFile } from '@/services/client-import';
-import { adminColors } from '@/styles/admin-theme';
-import { photographerStyles as styles } from '@/styles/photographer.styles';
+import { adminClientStyles as styles } from '@/styles/admin-clients.styles';
 
 export type ClientImportPickerProps = {
   disabled: boolean;
   label: string;
   onFile: (file: ClientImportFile) => Promise<void>;
-  onError: () => void;
+  onError: (message?: string) => void;
+  children?: ReactNode;
+  footer?: ReactNode;
 };
 
-export function ClientImportPicker({ disabled, label, onFile, onError }: ClientImportPickerProps) {
+export function ClientImportPicker({ disabled, label, onFile, onError, children, footer }: ClientImportPickerProps) {
   async function chooseFile() {
     try {
       const result = await getDocumentAsync({
@@ -42,9 +44,13 @@ export function ClientImportPicker({ disabled, label, onFile, onError }: ClientI
   }
 
   return (
-    <Pressable accessibilityRole="button" disabled={disabled}
-      style={[styles.adminDashboardViewAllButton, { backgroundColor: adminColors.blueSoft, borderRadius: 18, paddingHorizontal: 13 }, disabled && { opacity: 0.6 }]} onPress={() => void chooseFile()}>
-      <Text style={styles.adminDashboardViewAllText}>{label}</Text>
-    </Pressable>
+    <View style={styles.uploadContent}>
+      {children}
+      <Pressable accessibilityRole="button" disabled={disabled} style={[styles.browse, disabled && styles.disabled]}
+        onPress={() => void chooseFile()}>
+        <Text style={styles.white}>{label}</Text>
+      </Pressable>
+      {footer}
+    </View>
   );
 }

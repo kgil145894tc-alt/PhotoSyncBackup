@@ -41,15 +41,17 @@ export function AdminMessagingInbox({ inbox, onOpen, onBack, conversation }: {
       <StatusBar style="dark" />
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} enabled={Platform.OS !== 'web'}
         style={[dashboard.content, ui.screen, { paddingBottom: ui.screen.paddingBottom + bottom }]}>
-        <View style={ui.heading}>
-          {!desktop && !conversation && <Pressable accessibilityRole="button" accessibilityLabel="Back"
-            style={ui.back} onPress={onBack}>
-            <Text style={ui.backText}>‹</Text>
-          </Pressable>}
-          <Text accessibilityRole="header" style={dashboard.title}>Messages</Text>
-        </View>
-        <Text style={dashboard.subtitle}>See messages, communicate with your clients and handle their inquiries.</Text>
-        <View style={[ui.workspace, split && ui.split]}>
+        {(!conversation || desktop) && <>
+          <View style={ui.heading}>
+            {!desktop && !conversation && <Pressable accessibilityRole="button" accessibilityLabel="Back"
+              style={ui.back} onPress={onBack}>
+              <Text style={ui.backText}>‹</Text>
+            </Pressable>}
+            <Text accessibilityRole="header" style={dashboard.title}>Messages</Text>
+          </View>
+          <Text style={dashboard.subtitle}>See messages, communicate with your clients and handle their inquiries.</Text>
+        </>}
+        <View style={[ui.workspace, split && ui.split, !desktop && conversation && ui.compactWorkspace]}>
           {(!conversation || split) && <View style={[ui.panel, split && ui.inboxPane]}>
             <FlatList
               style={ui.list}
@@ -179,6 +181,7 @@ function createInboxStyles(width: number, desktop: boolean) {
     backText: { color: ink, fontSize: 30 },
     list: { flex: 1, minHeight: 0 },
     workspace: { flex: 1, minHeight: 0, marginTop: desktop ? px(29) : 16, gap: px(32) },
+    compactWorkspace: { marginTop: 0 },
     split: { flexDirection: 'row' },
     panel: { flex: 1, minWidth: 0, minHeight: 0, overflow: 'hidden', borderWidth: 1, borderColor: border,
       backgroundColor: '#FFFFFF', borderRadius: px(19) },

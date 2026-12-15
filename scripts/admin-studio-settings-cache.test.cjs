@@ -264,7 +264,7 @@ test('The hook displays cached settings immediately and fetches only from focus,
   assert.equal(removed, 1);
 });
 
-function screenHarness(initialStudio, auth = {}) {
+function screenHarness(initialStudio, width = 390) {
   let studio = initialStudio;
   let states = [];
   let index = 0;
@@ -278,22 +278,23 @@ function screenHarness(initialStudio, auth = {}) {
   });
   const { default: Screen } = loadModule('src/app/photographer/profile.tsx', {
     'react/jsx-runtime': { jsx, jsxs: jsx },
-    react: { useState: (initial) => {
+    react: { useMemo: (factory) => factory(), useState: (initial) => {
       const stateIndex = index++;
       if (!(stateIndex in states)) states[stateIndex] = typeof initial === 'function' ? initial() : initial;
       return [states[stateIndex], (value) => { updates++; states[stateIndex] = typeof value === 'function' ? value(states[stateIndex]) : value; }];
     } },
     'expo-image': { Image: 'Image' }, 'expo-router': { router: { replace: (route) => routes.push(route) } }, 'expo-status-bar': { StatusBar: 'StatusBar' },
     'react-native': { View: 'View', Text: 'Text', TextInput: 'TextInput', Modal: 'Modal', Pressable: 'Pressable',
-      ScrollView: 'ScrollView', RefreshControl: 'RefreshControl', useWindowDimensions: () => ({ width: 390 }) },
+      ScrollView: 'ScrollView', RefreshControl: 'RefreshControl', useWindowDimensions: () => ({ width, fontScale: 1 }) },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }, 'react-native-svg': {},
-    '@/components/logout-confirmation-modal': { LogoutConfirmationModal: 'LogoutConfirmationModal' },
     '@/features/messaging/messaging-entry': { MessagingEntry: 'MessagingEntry' },
-    '@/components/admin-brand-header': {}, '@/hooks/use-bottom-nav-height': { useBottomNavHeight: () => 70 },
+    '@/components/admin-dashboard-navigation': { DashboardNavigation: 'DashboardNavigation' },
+    '@/hooks/use-notification-unread-count': { useNotificationUnreadCount: () => ({ unreadCount: 0 }) },
+    '@/styles/admin-dashboard.styles': { createDashboardStyles: () => ({}), hasDashboardSidebar: (w) => w >= 1024 },
+    '@/styles/admin-profile.styles': { adminProfileStyles: {} }, '@/hooks/use-bottom-nav-height': { useBottomNavHeight: () => 70 },
     '@/hooks/use-client-nav-scroll': { useClientNavScroll: () => ({}) },
     '@/hooks/use-mounted-ref': { useMountedRef: () => mounted },
     '@/hooks/use-admin-studio-settings': { useAdminStudioSettings: () => studio },
-    '@/services/auth': { signOutPhotoSync: async () => {}, ...auth },
     '@/services/studio-settings': settingsApi, '@/styles/photographer.styles': { photographerStyles: {} },
   });
   function render() {
@@ -338,7 +339,7 @@ test('Background updates and pulls keep typed fields while unedited fields recei
   assert.equal(field(harness.render().nodes, 'Studio Name').props.value, 'Unsaved name');
 });
 
-test('Initial loading/errors cannot save placeholder settings and still allow logout', async () => {
+test('Initial loading/errors cannot save placeholder settings', async () => {
   let writes = 0;
   for (const error of [null, 'Could not load studio information. Pull down to try again.']) {
     const harness = screenHarness({ ...ready(), settings: null, error, isLoading: !error, save: async () => { writes++; } });
@@ -346,7 +347,6 @@ test('Initial loading/errors cannot save placeholder settings and still allow lo
     assert.equal(field(nodes, 'Studio Name'), undefined);
     assert.equal(saveButton(nodes).props.disabled, true);
     await saveButton(nodes).props.onPress();
-    assert.equal(nodes.find((node) => node.props?.accessibilityLabel === 'Log out').props.disabled, false);
     assert.match(text(nodes), error ? /Could not load/ : /Loading studio/);
   }
   assert.equal(writes, 0);
@@ -404,34 +404,30 @@ test('Pending saves disable the form; session changes reset draft fields and ope
   assert.equal(next.nodes.find((node) => node.type === 'Modal').props.visible, false);
 });
 
-test('Save and logout completions after navigation do not update unmounted UI', async () => {
-  for (const action of ['save', 'logout']) {
-    const pending = deferred();
-    const harness = screenHarness({ ...ready(), save: () => pending.promise }, { signOutPhotoSync: () => pending.promise });
-    field(harness.render().nodes, 'Studio Name').props.onChangeText('Draft');
-    const { nodes } = harness.render();
-    const request = action === 'save' ? saveButton(nodes).props.onPress()
-      : nodes.find((node) => node.type === 'LogoutConfirmationModal').props.onConfirm();
-    const before = harness.updateCount();
-    harness.mounted.current = false;
-    pending.resolve({ success: true, settings: settings('Saved') });
-    await request;
-    assert.equal(harness.updateCount(), before);
-    assert.deepEqual(harness.routes, []);
-  }
+test('A save completion after navigation does not update unmounted UI', async () => {
+  const pending = deferred();
+  const harness = screenHarness({ ...ready(), save: () => pending.promise });
+  field(harness.render().nodes, 'Studio Name').props.onChangeText('Draft');
+  const { nodes } = harness.render();
+  const request = saveButton(nodes).props.onPress();
+  const before = harness.updateCount();
+  harness.mounted.current = false;
+  pending.resolve({ success: true, settings: settings('Saved') });
+  await request;
+  assert.equal(harness.updateCount(), before);
 });
 
-test('Admin logout leaves navigation to the root guard; failures allow retry', async () => {
-  let fail = true;
-  const harness = screenHarness(ready(), { signOutPhotoSync: async () => {
-    if (fail) throw new Error('Network error');
-  } });
-  const confirm = () => harness.render().nodes.find((node) => node.type === 'LogoutConfirmationModal').props.onConfirm();
-  await confirm();
-  assert.deepEqual(harness.routes, []);
-  assert.match(text(harness.render().nodes), /Could not sign out/);
-  assert.equal(harness.render().nodes.find((node) => node.type === 'LogoutConfirmationModal').props.isLoading, false);
-  fail = false;
-  await confirm();
-  assert.deepEqual(harness.routes, []);
+test('Profile uses the desktop sidebar and retains each setting at phone width', () => {
+  for (const width of [390, 1920]) {
+    const { nodes } = screenHarness(ready(), width).render();
+    const shell = nodes.find(node => node.type === 'DashboardNavigation');
+    assert.equal(shell.props.active, 'profile');
+    assert.equal(shell.props.desktop, width === 1920);
+    for (const label of ['Studio Name', 'Studio Address', 'Contact Number', 'Contact Email', 'Default Shoot Location']) {
+      assert.ok(field(nodes, label)?.props.editable);
+    }
+    assert.ok(nodes.some(node => node.type?.name === 'BusinessHoursInput' && node.props.editable));
+    assert.ok(saveButton(nodes));
+    assert.ok(!nodes.some(node => node.props?.accessibilityLabel === 'Log out'));
+  }
 });

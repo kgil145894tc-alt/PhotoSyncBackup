@@ -4,7 +4,7 @@ import { useAdminStudioSettings } from '@/hooks/use-admin-studio-settings';
 import { useMountedRef } from '@/hooks/use-mounted-ref';
 import { Image } from "expo-image";
 import { StatusBar } from "expo-status-bar";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   Modal,
   Pressable,
@@ -18,10 +18,10 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Circle, Path } from "react-native-svg";
 
-import { LogoutConfirmationModal } from "@/components/logout-confirmation-modal";
-import { AdminBrandHeader } from "@/components/admin-brand-header";
-import { MessagingEntry } from '@/features/messaging/messaging-entry';
-import { signOutPhotoSync } from "@/services/auth";
+import { DashboardNavigation } from '@/components/admin-dashboard-navigation';
+import { useNotificationUnreadCount } from '@/hooks/use-notification-unread-count';
+import { createDashboardStyles, hasDashboardSidebar } from '@/styles/admin-dashboard.styles';
+import { adminProfileStyles as ui } from '@/styles/admin-profile.styles';
 import {
   formatBusinessHours,
   formatEditableWorkingTime,
@@ -57,10 +57,12 @@ function PhotographerProfileContent({ studio }: { studio: ReturnType<typeof useA
   const navHeight = useBottomNavHeight('admin');
   const navScroll = useNavScroll();
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
+  const { width, fontScale } = useWindowDimensions();
+  const desktop = hasDashboardSidebar(width, fontScale);
+  const wide = width / fontScale >= 900;
+  const dashboard = useMemo(() => createDashboardStyles(width, fontScale), [width, fontScale]);
+  const { unreadCount } = useNotificationUnreadCount();
   const [draft, setDraft] = useState<Partial<ComparableStudioSettings>>({});
-  const [isLogoutModalVisible, setIsLogoutModalVisible] = useState(false);
-  const [isSigningOut, setIsSigningOut] = useState(false);
   const [studioSettingsNotice, setStudioSettingsNotice] = useState<StudioSettingsNotice | null>(null);
   const { contactEmail, contactPhone, defaultShootLocation, studioAddress, studioName, workingEndTime, workingStartTime } = {
     contactEmail: savedSettings?.contactEmail ?? '',
@@ -72,9 +74,8 @@ function PhotographerProfileContent({ studio }: { studio: ReturnType<typeof useA
     workingStartTime: formatEditableWorkingTime(savedSettings?.workingStartTime ?? '08:00:00'),
     ...draft,
   };
-  const canEdit = Boolean(savedSettings && studio.accountId && !isSaving && !isSigningOut);
-  const profileWidth = Math.min(width, 640);
-  const bottomPadding = navHeight + insets.bottom + 24;
+  const canEdit = Boolean(savedSettings && studio.accountId && !isSaving);
+  const bottomPadding = (desktop ? 0 : navHeight) + insets.bottom + 24;
 
   function updateField(field: keyof ComparableStudioSettings, value: string) {
     if (!canEdit) return;
@@ -154,159 +155,82 @@ function PhotographerProfileContent({ studio }: { studio: ReturnType<typeof useA
     });
   }
 
-  async function handleConfirmLogout() {
-    if (isSigningOut) {
-      return;
-    }
-
-    setIsSigningOut(true);
-    setIsLogoutModalVisible(false);
-    try {
-      await signOutPhotoSync();
-    } catch {
-      if (!mounted.current) return;
-      setIsLogoutModalVisible(false);
-      setStudioSettingsNotice({ title: 'Could not sign out', message: 'Please try again.' });
-    } finally {
-      if (mounted.current) setIsSigningOut(false);
-    }
-  }
-
   return (
-    <View style={[styles.container, styles.adminCurvedHeaderScreen]}>
-      <StatusBar style="light" />
-      <AdminBrandHeader
-        textureSource={require("@/assets/images/admin-calendar-banner.png")}
-        topInset={insets.top}
-      />
-      <View style={styles.adminCalendarSurface}>
+    <DashboardNavigation active="profile" desktop={desktop} notifications={unreadCount} styles={dashboard}>
+      <StatusBar style="dark" />
       <ScrollView
         {...navScroll}
         alwaysBounceVertical
-        contentContainerStyle={[
-          styles.adminProfileContent,
-          {
-            paddingBottom: bottomPadding + 8,
-            paddingTop: 17,
-            width: profileWidth,
-          },
-        ]}
+        contentContainerStyle={[dashboard.content, ui.content, { paddingBottom: bottomPadding }]}
         keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={isRefreshing} onRefresh={() => { void refresh(); }} />}
-        showsVerticalScrollIndicator={false}
-        style={styles.adminProfileScrollView}
-      >
-        <Text style={styles.adminPageTitle}>Profile</Text>
-        <Text style={styles.adminPageSubtitle}>Manage your studio information.</Text>
-        <View style={styles.simpleProfileHeader}>
-          <View style={styles.simpleProfileLogo}>
-            <Image
-              contentFit="contain"
-              source={require("@/assets/images/figma-admin-profile/admin-profile-logo.png")}
-              style={styles.adminProfileLogoImage}
-            />
-            <View style={styles.adminProfileCameraBadge}>
-              <CameraBadgeIcon />
+        style={ui.screen}>
+        <View>
+          <Text accessibilityRole="header" style={dashboard.title}>Profile</Text>
+          <Text style={dashboard.subtitle}>Manage your studio information.</Text>
+        </View>
+        <View style={ui.identity}>
+          <View style={[ui.avatar, !wide && ui.compactAvatar]}>
+            <Image contentFit="contain" accessible={false}
+              source={require("@/assets/images/figma-admin-profile/admin-profile-logo.png")} style={ui.logo} />
+            <View style={ui.camera} aria-hidden><CameraBadgeIcon /></View>
+          </View>
+          <View style={ui.identityCopy}>
+            <Text style={ui.name}>{studioName || "Admin"}</Text>
+            <Text style={ui.role}>Studio Administrator</Text>
+          </View>
+        </View>
+
+        {isLoading ? <Text accessibilityLiveRegion="polite" style={ui.description}>Loading studio information...</Text> : null}
+        {error ? <Text accessibilityRole="alert" style={ui.description}>{error}</Text> : null}
+        {savedSettings ? <>
+          <View style={[ui.group, wide && ui.wideGroup]}>
+            <View style={[ui.card, wide && ui.column]}>
+              <View>
+                <Text accessibilityRole="header" style={ui.sectionHeading}>Studio Information</Text>
+                <Text style={ui.description}>Keep your details up to date for every client session.</Text>
+              </View>
+              <StudioInput editable={canEdit} label="Studio Name"
+                onChangeText={(value) => updateField('studioName', value)} value={studioName} />
+              <StudioInput editable={canEdit} label="Studio Address" multiline
+                onChangeText={(value) => updateField('studioAddress', value)} value={studioAddress} />
+            </View>
+            <View style={[ui.card, wide && ui.column]}>
+              <View>
+                <Text accessibilityRole="header" style={ui.sectionHeading}>Client Contact</Text>
+                <Text style={ui.description}>Contact details for inquiries and bookings.</Text>
+              </View>
+              <StudioInput editable={canEdit} keyboardType="phone-pad" label="Contact Number"
+                onChangeText={(value) => updateField('contactPhone', value)} value={contactPhone} />
+              <StudioInput editable={canEdit} keyboardType="email-address" label="Contact Email"
+                onChangeText={(value) => updateField('contactEmail', value)} value={contactEmail} />
             </View>
           </View>
-          <Text style={styles.simpleProfileName}>{studioName || "Admin"}</Text>
-          <Text style={styles.simpleProfileRole}>Studio Administrator</Text>
-        </View>
+          <View style={ui.card}>
+            <View>
+              <Text accessibilityRole="header" style={ui.sectionHeading}>Session Defaults</Text>
+              <Text style={ui.description}>Default settings for your client sessions.</Text>
+            </View>
+            <View style={[ui.group, wide && ui.wideGroup]}>
+              <View style={wide && ui.column}>
+                <StudioInput editable={canEdit} label="Default Shoot Location"
+                  onChangeText={(value) => updateField('defaultShootLocation', value)}
+                  placeholder="Example: PhotoSync Studio" value={defaultShootLocation} />
+              </View>
+              <View style={wide && [ui.column, ui.hoursSplit]}>
+                <BusinessHoursInput editable={canEdit} endTime={workingEndTime}
+                  onChangeEndTime={(value) => updateField('workingEndTime', value)}
+                  onChangeStartTime={(value) => updateField('workingStartTime', value)} startTime={workingStartTime} />
+              </View>
+            </View>
+          </View>
+        </> : null}
 
-        <MessagingEntry role="admin" />
-
-        <View style={styles.studioSettingsCard}>
-          <Text style={styles.studioSettingsTitle}>Studio Information</Text>
-          <Text style={styles.studioSettingsSubtitle}>Keep your details up to date for every client session.</Text>
-
-          {isLoading ? <Text style={styles.adminPageSubtitle}>Loading studio information...</Text> : null}
-          {error ? <Text style={styles.adminPageSubtitle}>{error}</Text> : null}
-          {savedSettings ? (
-            <>
-              <StudioInput
-                editable={canEdit}
-                label="Studio Name"
-                onChangeText={(value) => updateField('studioName', value)}
-                value={studioName}
-              />
-              <StudioInput
-                editable={canEdit}
-                label="Studio Address"
-                multiline
-                onChangeText={(value) => updateField('studioAddress', value)}
-                value={studioAddress}
-              />
-              <Text style={styles.studioSectionHeading}>Client contact</Text>
-              <StudioInput
-                editable={canEdit}
-                keyboardType="phone-pad"
-                label="Contact Number"
-                onChangeText={(value) => updateField('contactPhone', value)}
-                value={contactPhone}
-              />
-              <StudioInput
-                editable={canEdit}
-                keyboardType="email-address"
-                label="Contact Email"
-                onChangeText={(value) => updateField('contactEmail', value)}
-                value={contactEmail}
-              />
-              <Text style={styles.studioSectionHeading}>Session defaults</Text>
-              <StudioInput
-                editable={canEdit}
-                label="Default Shoot Location"
-                onChangeText={(value) => updateField('defaultShootLocation', value)}
-                placeholder="Example: PhotoSync Studio"
-                value={defaultShootLocation}
-              />
-              <BusinessHoursInput
-                editable={canEdit}
-                endTime={workingEndTime}
-                onChangeEndTime={(value) => updateField('workingEndTime', value)}
-                onChangeStartTime={(value) => updateField('workingStartTime', value)}
-                startTime={workingStartTime}
-              />
-            </>
-          ) : null}
-
-          <Pressable
-            accessibilityLabel="Save studio settings"
-            accessibilityRole="button"
-            disabled={!canEdit}
-            onPress={handleSave}
-            style={({ pressed }) => [
-              styles.studioSaveButton,
-              (pressed || !canEdit) && { opacity: 0.78 },
-            ]}
-          >
-            <Text style={styles.studioSaveText}>
-              {isSaving ? "Saving..." : "Save Studio Info"}
-            </Text>
-          </Pressable>
-        </View>
-
-        <Pressable
-          accessibilityLabel="Log out"
-          accessibilityRole="button"
-          disabled={isSigningOut}
-          onPress={() => setIsLogoutModalVisible(true)}
-          style={({ pressed }) => [
-            styles.simpleLogoutButton,
-            pressed && { opacity: 0.82 },
-          ]}
-        >
-          <LogoutIcon />
-          <Text style={styles.simpleLogoutText}>Log Out</Text>
+        <Pressable accessibilityLabel="Save studio settings" accessibilityRole="button" disabled={!canEdit}
+          onPress={handleSave} style={({ pressed }) => [ui.save, (pressed || !canEdit) && ui.pressed]}>
+          <Text style={ui.saveText}>{isSaving ? "Saving..." : "Save Studio Info"}</Text>
         </Pressable>
       </ScrollView>
-      </View>
-
-      <LogoutConfirmationModal
-        isLoading={isSigningOut}
-        onCancel={() => setIsLogoutModalVisible(false)}
-        onConfirm={handleConfirmLogout}
-        visible={isLogoutModalVisible}
-      />
 
       <Modal
         animationType="fade"
@@ -350,7 +274,7 @@ function PhotographerProfileContent({ studio }: { studio: ReturnType<typeof useA
           </View>
         </View>
       </Modal>
-    </View>
+    </DashboardNavigation>
   );
 }
 
@@ -371,9 +295,10 @@ function StudioInput({
   placeholder?: string;
   value: string;
 }) {
+  const [focused, setFocused] = useState(false);
   return (
-    <View style={styles.studioField}>
-      <Text style={styles.studioFormLabel}>{label}</Text>
+    <View style={ui.field}>
+      <Text style={ui.fieldLabel}>{label}</Text>
       <TextInput
         accessibilityLabel={label}
         editable={editable}
@@ -382,8 +307,10 @@ function StudioInput({
         multiline={multiline}
         onChangeText={onChangeText}
         placeholder={placeholder}
-        placeholderTextColor="#8AA3C3"
-        style={[styles.studioFormInput, multiline && styles.studioAddressInput]}
+        placeholderTextColor="#546174"
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        style={[ui.input, multiline && ui.addressInput, focused && ui.inputFocused]}
         value={value}
       />
     </View>
@@ -406,26 +333,26 @@ function BusinessHoursInput({
   const { width, fontScale } = useWindowDimensions();
   const stackHours = width / fontScale < 300;
   return (
-    <View style={styles.studioField}>
-      <Text style={styles.studioFormLabel}>Business Hours</Text>
-      <View style={[styles.businessHoursInputRow, stackHours && { flexDirection: 'column', alignItems: 'stretch' }]}>
+    <View style={[ui.field, ui.hours]}>
+      <Text style={ui.fieldLabel}>Business Hours</Text>
+      <View style={[ui.hoursRow, stackHours && ui.hoursStacked]}>
         <TextInput
           accessibilityLabel="Business opening time"
           editable={editable}
           onChangeText={onChangeStartTime}
           placeholder="8:00 AM"
-          placeholderTextColor="#8AA3C3"
-          style={[styles.studioFormInput, styles.businessHoursInput, stackHours && { flex: 0 }]}
+          placeholderTextColor="#546174"
+          style={[ui.input, ui.timeInput, stackHours && { flex: 0 }]}
           value={startTime}
         />
-        <Text style={styles.businessHoursSeparator}>to</Text>
+        <Text style={ui.timeSeparator}>to</Text>
         <TextInput
           accessibilityLabel="Business closing time"
           editable={editable}
           onChangeText={onChangeEndTime}
           placeholder="5:00 PM"
-          placeholderTextColor="#8AA3C3"
-          style={[styles.studioFormInput, styles.businessHoursInput, stackHours && { flex: 0 }]}
+          placeholderTextColor="#546174"
+          style={[ui.input, ui.timeInput, stackHours && { flex: 0 }]}
           value={endTime}
         />
       </View>
@@ -454,27 +381,6 @@ function areStudioSettingsEqual(first: ComparableStudioSettings, second: Compara
     first.studioName === second.studioName &&
     first.workingEndTime === second.workingEndTime &&
     first.workingStartTime === second.workingStartTime
-  );
-}
-
-function LogoutIcon() {
-  return (
-    <Svg width={23} height={23} viewBox="0 0 24 24" fill="none">
-      <Path
-        d="M10 5H6C5.4 5 5 5.4 5 6V18C5 18.6 5.4 19 6 19H10"
-        stroke="#B9424B"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        strokeWidth={2.2}
-      />
-      <Path
-        d="M14 8L18 12L14 16M18 12H10"
-        stroke="#B9424B"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        strokeWidth={2.2}
-      />
-    </Svg>
   );
 }
 

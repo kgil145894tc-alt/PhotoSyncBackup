@@ -127,8 +127,10 @@ test('Client Management renders loading, errors, empty search, and server pagina
       },
     },
     'react-native': { Pressable: 'Pressable', Text: 'Text', TextInput: 'TextInput', View: 'View',
-      useWindowDimensions: () => ({ width: 1024 }), StyleSheet: { create: (value) => value } },
+      useWindowDimensions: () => ({ width: 1440, fontScale: 1 }), StyleSheet: { create: (value) => value } },
     'react/jsx-runtime': { jsx, jsxs: jsx },
+    'react-native-svg': {},
+    '@/styles/admin-clients.styles': { adminClientStyles: {} },
     '@/hooks/use-mounted-ref': {},
     '@/services/client-directory': { clientDirectoryPageSize: 50,
       canEditStudioContact: (row) => row.source === 'contact' && row.account_status === 'no_account' },
@@ -145,7 +147,9 @@ test('Client Management renders loading, errors, empty search, and server pagina
   const key = (term) => JSON.stringify([0, 0, 0, term]);
   const hasText = (tree, value) => tree.some((node) => node.props?.children === value);
   assert.ok(hasText(render({}), 'Loading clients…'));
-  assert.ok(hasText(render({ 3: { key: key(''), error: 'Could not load client records.' } }), 'Try again'));
+  const error = render({ 3: { key: key(''), error: 'Could not load client records.' } });
+  assert.ok(hasText(error, 'Could not load client records.'));
+  assert.ok(error.some(node => node.props?.label === 'Try again'));
   assert.ok(hasText(render({ 0: 'missing', 3: { key: key('missing'), data: {
     total: 51, filteredTotal: 0, page: 0, rows: [],
   } } }), 'No clients match your search.'));
@@ -156,17 +160,21 @@ test('Client Management renders loading, errors, empty search, and server pagina
   assert.ok(hasText(tree, 'Name'));
   assert.ok(hasText(tree, 'Status'));
   assert.ok(!hasText(tree, 'Registration Date'));
+  assert.ok(hasText(tree, 'Email'));
+  assert.ok(hasText(tree, 'Phone'));
+  assert.ok(hasText(tree, 'Username'));
+  assert.ok(!tree.some(node => node.props?.accessibilityLabel === 'Edit Studio Client'));
   const clientRow = tree.find((node) => node.props?.accessibilityLabel === 'View Studio Client, Registered');
   assert.equal(clientRow?.props?.accessibilityRole, 'button');
-  assert.equal(tree.find((node) => node.props?.placeholder === 'Search clients...')?.type, 'TextInput');
+  assert.equal(tree.find((node) => node.props?.accessibilityLabel === 'Search clients')?.type, 'TextInput');
   tree.find((node) => node.props?.label === 'Next').props.onPress();
   assert.equal(updates[0][0], 1);
   assert.equal(updates[0][1].index, 1);
-  const expanded = (record) => render({ 4: record.source + record.id, 3: { key: key(''),
+  const expanded = (record, edit = false) => render({ [edit ? 4 : 5]: record.source + record.id, 3: { key: key(''),
     data: { total: 1, filteredTotal: 1, page: 0, rows: [record] } } });
   const profile = expanded({ source: 'profile', id: 'client-1', account_status: 'registered' });
   assert.ok(profile.some((node) => node.type?.name === 'RegisteredClientDetails'));
   assert.ok(!profile.some((node) => node.type?.name === 'ContactEditor'));
-  const historical = expanded({ source: 'contact', id: 'contact-1', account_status: 'no_account' });
+  const historical = expanded({ source: 'contact', id: 'contact-1', account_status: 'no_account' }, true);
   assert.ok(historical.some((node) => node.type?.name === 'ContactEditor'));
 });

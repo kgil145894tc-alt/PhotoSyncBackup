@@ -1,7 +1,10 @@
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 
+import Svg, { Circle, Path } from 'react-native-svg';
+
+import { adminClientStyles as ui } from '@/styles/admin-clients.styles';
 import { useMountedRef } from '@/hooks/use-mounted-ref';
 import { canEditStudioContact, clientDirectoryPageSize, getClientBookingHistory, getClientDirectoryPage, updateClientRecord, type ClientHistoryBooking, type ClientDirectoryPage, type ClientRecord } from '@/services/client-directory';
 import { adminColors } from '@/styles/admin-theme';
@@ -12,13 +15,16 @@ const accountStatus = { registered: 'Registered', no_account: 'No account', unli
 const dateFormat = new Intl.DateTimeFormat('en-PH', { dateStyle: 'medium', timeZone: 'Asia/Manila' });
 
 export function ClientDirectory({ revision, onTotal, onImport }: {
-  revision: number; onTotal: (total: number) => void; onImport: () => void;
+  revision: number; onTotal?: (total: number) => void; onImport: () => void;
 }) {
   const [search, setSearch] = useState('');
   const [selection, setSelection] = useState({ index: 0, revision });
   const [refresh, setRefresh] = useState(0);
   const [result, setResult] = useState<{ key: string; data?: ClientDirectoryPage; error?: string }>();
   const [editing, setEditing] = useState<string | null>(null);
+  const [viewing, setViewing] = useState<string | null>(null);
+  const { width, fontScale } = useWindowDimensions();
+  const table = width / fontScale >= 1200;
   const index = selection.revision === revision ? selection.index : 0;
   const term = search.trim();
   const requestKey = JSON.stringify([index, refresh, revision, term]);
@@ -30,6 +36,7 @@ export function ClientDirectory({ revision, onTotal, onImport }: {
     let loading = false;
     let loaded = false;
     setEditing(null);
+    setViewing(null);
 
     async function refreshDirectory() {
       if (loading) return;
@@ -39,7 +46,7 @@ export function ClientDirectory({ revision, onTotal, onImport }: {
         if (!active) return;
         loaded = true;
         setResult({ key: requestKey, data: page });
-        onTotal(page.total);
+        onTotal?.(page.total);
       } catch {
         if (active && !loaded) setResult({ key: requestKey, error: 'Could not load client records.' });
       } finally {
@@ -62,77 +69,134 @@ export function ClientDirectory({ revision, onTotal, onImport }: {
   const first = pageIndex * clientDirectoryPageSize + 1;
 
   return (
-    <View style={directoryStyles.section}>
-      <Text accessibilityRole="header" style={styles.adminDashboardSectionTitle}>Client List</Text>
-      <View style={directoryStyles.toolbar}>
-        <TextInput accessibilityLabel="Search clients" placeholder="Search clients..." maxLength={254}
-          autoCapitalize="none" autoCorrect={false} value={search} style={[form.selectInput, directoryStyles.search]}
-          onChangeText={(value) => { setSearch(value); goTo(0); }} />
-        <Pressable accessibilityRole="button" style={directoryStyles.importButton} onPress={onImport}>
-          <Text style={styles.adminDashboardViewAllText}>Import Clients</Text>
-        </Pressable>
-      </View>
-      {!current ? <Text accessibilityLiveRegion="polite" style={styles.listMeta}>Loading clients…</Text> : null}
-      {current?.error ? <>
-        <Text accessibilityRole="alert" style={[styles.listMeta, { color: adminColors.red }]}>{current.error}</Text>
-        <Pressable accessibilityRole="button" style={styles.adminDashboardViewAllButton} onPress={() => setRefresh((value) => value + 1)}>
-          <Text style={styles.adminDashboardViewAllText}>Try again</Text>
-        </Pressable>
-      </> : null}
-      {data?.rows.length ? (
-        <View style={[directoryStyles.row, directoryStyles.tableHeader]}>
-          <Text style={[directoryStyles.columnHeader, directoryStyles.name]}>Name</Text>
-          <Text style={[directoryStyles.columnHeader, directoryStyles.status]}>Status</Text>
-          <View style={directoryStyles.chevron} />
-        </View>
-      ) : null}
-      {data?.rows.map((record) => {
-        const key = record.source + record.id;
-        const expanded = editing === key;
-        const canEdit = canEditStudioContact(record);
-        const name = record.full_name ?? record.email ?? 'Client';
-        return (
-          <View key={key} style={directoryStyles.record}>
-            <Pressable accessibilityRole="button" accessibilityState={{ expanded }}
-              accessibilityLabel={`${canEdit ? 'View or edit' : 'View'} ${name}, ${accountStatus[record.account_status]}`}
-              style={({ pressed }) => [directoryStyles.row, pressed && directoryStyles.disabled]}
-              onPress={() => setEditing(expanded ? null : key)}>
-              <Text style={[directoryStyles.rowName, directoryStyles.name]}>{name}</Text>
-              <Text style={[styles.listMeta, directoryStyles.status, directoryStyles.statusText]}>{accountStatus[record.account_status]}</Text>
-              <Text aria-hidden style={[styles.adminDashboardViewAllText, directoryStyles.chevron]}>{expanded ? '⌄' : '›'}</Text>
-            </Pressable>
-            {expanded && canEdit ? (
-              <ContactEditor record={record} onCancel={() => setEditing(null)}
-                onSaved={() => setRefresh((value) => value + 1)} />
-            ) : null}
-            {expanded && !canEdit ? <RegisteredClientDetails record={record} /> : null}
+    <View style={{ gap: 16 }}>
+      <View style={ui.searchCard}>
+        <View style={ui.searchRow}>
+          <View style={ui.searchBox}>
+            <DirectoryIcon name="search" />
+            <TextInput accessibilityLabel="Search clients" placeholder={table ? "Search clients by name, email, or username..." : "Search clients..."} maxLength={254}
+              placeholderTextColor="#4C5E76" autoCapitalize="none" autoCorrect={false} value={search} style={ui.search}
+              onChangeText={(value) => { setSearch(value); goTo(0); }} />
           </View>
-        );
-      })}
-      {data && !data.rows.length ? <Text accessibilityLiveRegion="polite" style={styles.listMeta}>
-        {term ? 'No clients match your search.' : 'No client records yet.'}
-      </Text> : null}
-      {data ? (
-        <View style={directoryStyles.toolbar}>
-          <Text accessibilityLiveRegion="polite" style={styles.listMeta}>
-            {data.rows.length ? `Showing ${first}–${first + data.rows.length - 1} of ${data.filteredTotal}` : 'Showing 0 records'}
-          </Text>
-          {pageCount > 1 ? (
-            <View style={directoryStyles.toolbar}>
-              <PageButton label="Previous" disabled={pageIndex === 0} onPress={() => goTo(pageIndex - 1)} />
-              {pageNumbers.map((page, position) => (
-                <View key={page} style={directoryStyles.pageGroup}>
-                  {position > 0 && pageNumbers[position - 1] + 1 !== page ? <Text style={styles.listMeta}>…</Text> : null}
-                  <PageButton label={String(page + 1)} selected={page === pageIndex} onPress={() => goTo(page)} />
-                </View>
-              ))}
-              <PageButton label="Next" disabled={pageIndex + 1 === pageCount} onPress={() => goTo(pageIndex + 1)} />
-            </View>
-          ) : null}
+          <Pressable accessibilityRole="button" style={[ui.pill, ui.view]} onPress={onImport}>
+            <Text style={ui.actionText}>Import Clients</Text>
+          </Pressable>
         </View>
-      ) : null}
+      </View>
+      <View style={ui.card}>
+        <View style={ui.headingRow}>
+          <DirectoryIcon name="people" />
+          <Text accessibilityRole="header" style={ui.sectionTitle}>
+            {data ? `Client List (Total: ${data.total.toLocaleString('en-PH')})` : 'Client List'}
+          </Text>
+        </View>
+        {!current ? <Text accessibilityLiveRegion="polite" style={ui.muted}>Loading clients…</Text> : null}
+        {current?.error ? <>
+          <Text accessibilityRole="alert" style={[ui.muted, { color: adminColors.red }]}>{current.error}</Text>
+          <PageButton label="Try again" onPress={() => setRefresh((value) => value + 1)} />
+        </> : null}
+        {data?.rows.length ? (
+          <View>
+            <View style={[ui.row, ui.tableHeader]}>
+              {table && <Text style={[ui.cell, ui.number, ui.bold]}>#</Text>}
+              <Text style={[ui.cell, ui.name, ui.bold]}>Name</Text>
+              {table && <>
+                <Text style={[ui.cell, ui.email, ui.bold]}>Email</Text>
+                <Text style={[ui.cell, ui.bold]}>Phone</Text>
+                <Text style={[ui.cell, ui.bold]}>Username</Text>
+              </>}
+              <Text style={[ui.cell, ui.bold]}>Status</Text>
+              {table && <Text style={[ui.text, ui.actionColumn, ui.bold]}>Actions</Text>}
+            </View>
+            {data.rows.map((record, rowIndex) => {
+              const key = record.source + record.id;
+              const canEdit = canEditStudioContact(record);
+              const name = record.full_name ?? record.email ?? 'Client';
+              return (
+                <View key={key} style={ui.record}>
+                  <View style={[ui.row, !table && ui.narrowRow]}>
+                    {table && <Text style={[ui.cell, ui.number]}>{first + rowIndex}</Text>}
+                    <Text style={[ui.cell, ui.name]}>{name}</Text>
+                    {table && <>
+                      <Text selectable style={[ui.cell, ui.email]}>{record.email ?? '—'}</Text>
+                      <Text selectable style={ui.cell}>{record.phone ?? '—'}</Text>
+                      <Text selectable style={ui.cell}>{record.username ?? '—'}</Text>
+                    </>}
+                    <View style={ui.statusColumn}>
+                      <Text style={[ui.status, record.account_status === 'registered' && ui.registered]}>{accountStatus[record.account_status]}</Text>
+                    </View>
+                    <View style={[ui.actions, table ? ui.actionColumn : ui.mobileActions]}>
+                      <Pressable accessibilityRole="button" accessibilityState={{ expanded: viewing === key }}
+                        accessibilityLabel={`View ${name}, ${accountStatus[record.account_status]}`} style={[ui.pill, ui.view, ui.iconAction]}
+                        onPress={() => { setEditing(null); setViewing(viewing === key ? null : key); }}>
+                        <DirectoryIcon name="view" />
+                        <Text style={ui.actionText}>View</Text>
+                      </Pressable>
+                      {canEdit && <Pressable accessibilityRole="button" accessibilityState={{ expanded: editing === key }}
+                        accessibilityLabel={`Edit ${name}`} style={[ui.pill, ui.iconAction]}
+                        onPress={() => { setViewing(null); setEditing(editing === key ? null : key); }}>
+                        <DirectoryIcon name="edit" />
+                        <Text style={ui.actionText}>Edit</Text>
+                      </Pressable>}
+                    </View>
+                  </View>
+                  {editing === key && canEdit ? (
+                    <ContactEditor record={record} onCancel={() => setEditing(null)}
+                      onSaved={() => setRefresh((value) => value + 1)} />
+                  ) : null}
+                  {viewing === key ? <RegisteredClientDetails record={record} /> : null}
+                </View>
+              );
+            })}
+          </View>
+        ) : null}
+        {data && !data.rows.length ? <Text accessibilityLiveRegion="polite" style={ui.muted}>
+          {term ? 'No clients match your search.' : 'No client records yet.'}
+        </Text> : null}
+        {data ? (
+          <View style={directoryStyles.toolbar}>
+            <Text accessibilityLiveRegion="polite" style={ui.muted}>
+              {data.rows.length ? `Showing ${first}–${first + data.rows.length - 1} of ${data.filteredTotal} clients` : 'Showing 0 records'}
+            </Text>
+            {pageCount > 1 ? (
+              <View style={directoryStyles.toolbar}>
+                <PageButton label="Previous" disabled={pageIndex === 0} onPress={() => goTo(pageIndex - 1)} />
+                {pageNumbers.map((page, position) => (
+                  <View key={page} style={directoryStyles.pageGroup}>
+                    {position > 0 && pageNumbers[position - 1] + 1 !== page ? <Text style={ui.muted}>…</Text> : null}
+                    <PageButton label={String(page + 1)} selected={page === pageIndex} onPress={() => goTo(page)} />
+                  </View>
+                ))}
+                <PageButton label="Next" disabled={pageIndex + 1 === pageCount} onPress={() => goTo(pageIndex + 1)} />
+              </View>
+            ) : null}
+          </View>
+        ) : null}
+      </View>
     </View>
   );
+}
+
+function DirectoryIcon({ name }: { name: 'search' | 'people' | 'view' | 'edit' }) {
+  if (name === 'view' || name === 'edit') return (
+    <Svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="#075EBA" strokeWidth={1.8}
+      strokeLinecap="round" strokeLinejoin="round" accessible={false}>
+      {name === 'view' ? <>
+        <Path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z" />
+        <Circle cx={12} cy={12} r={2.5} />
+      </> : <Path d="M4 16 16 4l4 4L8 20H4zm10-10 4 4" />}
+    </Svg>
+  );
+  return <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" accessible={false}>
+    {name === 'search' ? <>
+      <Circle cx={10} cy={10} r={6} stroke="#4C5E76" strokeWidth={1.7} />
+      <Path d="m15 15 5 5" stroke="#4C5E76" strokeWidth={1.7} strokeLinecap="round" />
+    </> : <>
+      <Circle cx={9} cy={8} r={4} fill="#0F6FE4" />
+      <Circle cx={18} cy={9} r={3} fill="#0F6FE4" />
+      <Path d="M1 21v-2a8 7 0 0 1 16 0v2zm18 0v-2a9 9 0 0 0-2-5c4 0 6 2 6 5v2z" fill="#0F6FE4" />
+    </>}
+  </Svg>;
 }
 
 function PageButton({ label, disabled, selected, onPress }: {
@@ -148,20 +212,8 @@ function PageButton({ label, disabled, selected, onPress }: {
 }
 
 const directoryStyles = StyleSheet.create({
-  section: { gap: 10 },
   toolbar: { alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: 8 },
-  search: { flex: 1, minWidth: 130 },
-  importButton: { backgroundColor: adminColors.blueSoft, borderRadius: 16, paddingHorizontal: 11, minHeight: 40, justifyContent: 'center' },
   pageGroup: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingVertical: 9 },
-  tableHeader: { borderBottomColor: adminColors.border, borderBottomWidth: 1 },
-  record: { borderBottomWidth: 1, borderBottomColor: adminColors.border },
-  columnHeader: { color: adminColors.ink, fontFamily: 'InterBold', fontSize: 13 },
-  rowName: { color: adminColors.ink, fontFamily: 'InterSemiBold', fontSize: 13 },
-  statusText: { marginTop: 0 },
-  name: { flex: 2, minWidth: 0 },
-  status: { flex: 1, minWidth: 0 },
-  chevron: { width: 12, textAlign: 'center' },
   details: { backgroundColor: adminColors.canvas, borderRadius: 10, padding: 12, marginBottom: 8, gap: 8 },
   disabled: { opacity: 0.45 },
 });
