@@ -1,19 +1,17 @@
-import { useBottomNavHeight } from '@/hooks/use-bottom-nav-height';
-import { useClientNavScroll } from '@/hooks/use-client-nav-scroll';
-import { useClientStudioSettings } from '@/hooks/use-client-studio-settings';
 import { Image, ImageBackground } from 'expo-image';
+import { router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { Linking, Pressable, ScrollView, Text, View } from 'react-native';
+import { Linking, Platform, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 
+import { ClientMessagesLauncher, ClientPageHeader } from '@/components/client-page-chrome';
+import { useBottomNavHeight } from '@/hooks/use-bottom-nav-height';
+import { useClientNavScroll } from '@/hooks/use-client-nav-scroll';
+import { useClientStudioSettings } from '@/hooks/use-client-studio-settings';
+import { useNotificationUnreadCount } from '@/hooks/use-notification-unread-count';
+import { usesClientPageHeader } from '@/navigation/tab-navigation';
 import { aboutStyles as styles } from '@/styles/about.styles';
-
-type ServiceCardProps = {
-  height?: number;
-  image: number;
-  label: string;
-};
 
 type ContactCardProps = {
   children: React.ReactNode;
@@ -26,15 +24,16 @@ type WhyChooseRowProps = {
   children: React.ReactNode;
   description: string;
   title: string;
+  wide: boolean;
 };
 
-const services = [
+const portfolio = [
   { image: require('@/assets/images/about/about-portraits.png'), label: 'Portraits' },
   { image: require('@/assets/images/about/about-weddings.png'), label: 'Weddings' },
-  { height: 220, image: require('@/assets/images/about/about-events.png'), label: 'Events' },
+  { image: require('@/assets/images/about/about-events.png'), label: 'Events' },
+  { image: require('@/assets/images/about/about-videography.png'), label: 'Videography' },
   { image: require('@/assets/images/about/about-graduation.png'), label: 'Graduation' },
   { image: require('@/assets/images/about/about-family.png'), label: 'Family' },
-  { image: require('@/assets/images/about/about-videography.png'), label: 'Videography' },
 ];
 
 const STUDIO_ADDRESS = 'Lacor Building, Doors 1-3, Sobrecary St. Brgy. Magugpo Poblacion, Tagum City.';
@@ -43,160 +42,166 @@ export default function AboutScreen() {
   const navHeight = useBottomNavHeight();
   const navScroll = useClientNavScroll();
   const insets = useSafeAreaInsets();
+  const { width, fontScale } = useWindowDimensions();
+  const desktop = usesClientPageHeader(Platform.OS, width, fontScale);
+  const { unreadCount } = useNotificationUnreadCount();
   const { settings, error: settingsError, refresh: refreshSettings } = useClientStudioSettings();
   const businessHours = settings?.businessHours.trim();
-  const bottomPadding = navHeight + insets.bottom + 40;
 
   return (
     <View style={styles.root}>
       <StatusBar style="light" />
-      <ScrollView {...navScroll} bounces={false} contentContainerStyle={{ paddingBottom: bottomPadding }} showsVerticalScrollIndicator={false}>
-        <View style={[styles.topBar, { paddingTop: insets.top + 16 }]}>
-          <Text style={styles.topBarTitle}>PhotoSync</Text>
-          <Image contentFit="contain" source={require('@/assets/images/about/about-logo.png')} style={styles.topBarLogo} />
-        </View>
-
+      <ScrollView {...navScroll} bounces={false} showsVerticalScrollIndicator={false}>
         <ImageBackground contentFit="cover" source={require('@/assets/images/about/about-hero.png')} style={styles.hero}>
-          <View style={styles.heroOverlay}>
+          <View style={styles.heroShade} pointerEvents="none" />
+          <ClientPageHeader active="/about" desktop={desktop} unreadNotificationCount={unreadCount} />
+          <View style={[styles.heroContent, desktop && styles.heroContentWide]}>
             <Text style={styles.heroEyebrow}>ABOUT US</Text>
-            <Text style={styles.heroTitle}>
-              Behind every <Text style={styles.heroScript}>frame</Text>
+            <Text accessibilityRole="header" style={[styles.heroTitle, desktop && styles.heroTitleWide]}>
+              Behind every <Text style={[styles.heroScript, desktop && styles.heroScriptWide]}>frame</Text> is a{' '}
+              <Text style={[styles.heroScript, desktop && styles.heroScriptWide]}>story.</Text>
             </Text>
-            <Text style={styles.heroTitle}>
-              is a <Text style={[styles.heroScript, styles.heroScriptSmall]}>story</Text>.
-            </Text>
-            <Text style={styles.heroTagline}>PEOPLE   MOMENTS   MEMORIES</Text>
+            <Text style={styles.heroTagline}>PEOPLE  |  MOMENTS  |  MEMORIES</Text>
           </View>
         </ImageBackground>
 
-        <View style={styles.sheet}>
-          <View style={styles.quoteCard}>
-            <Text style={styles.quoteText}>
-              &quot;We believe that photography is more than just taking pictures - it&apos;s about capturing real moments,
-              real people, and real stories.&quot;
-            </Text>
+        <ImageBackground contentFit="cover" source={require('@/assets/images/about/about-bg-book.png')}
+          style={[styles.sheet, { paddingBottom: desktop ? 42 : navHeight + insets.bottom + 24 }]}>
+          <View style={styles.content}>
+            <View style={[styles.quoteCard, desktop && styles.quoteCardWide]}>
+              <Text style={[styles.quoteText, desktop && styles.quoteTextWide]}>
+                &quot;We believe that photography is more than just taking pictures. It&apos;s about capturing real moments,
+                real people, and real stories.&quot;
+              </Text>
+            </View>
+
+            <View style={[styles.story, desktop && styles.storyWide]}>
+              <Image contentFit="cover" source={require('@/assets/images/about/about-story-main.png')}
+                style={[styles.storyImage, desktop && styles.storyImageWide]} accessible={false} />
+              <View style={styles.storyText}>
+                <Text style={styles.eyebrow}>OUR STORY</Text>
+                <Text accessibilityRole="header" style={[styles.sectionTitle, desktop && styles.sectionTitleWide]}>
+                  A Story Built on Passion
+                </Text>
+                <Text style={[styles.bodyText, desktop && styles.bodyTextWide]}>
+                  PhotoSync was built on a simple belief that every moment is worth remembering.
+                </Text>
+                <Text style={[styles.bodyText, desktop && styles.bodyTextWide]}>
+                  What started as a love for photography has grown into a studio dedicated to capturing authentic
+                  stories through timeless images. We value people, creativity, and the moments that matter, and we
+                  continue to strive to make photography a meaningful experience for everyone.
+                </Text>
+              </View>
+            </View>
+
+            <View style={[styles.section, desktop && styles.sectionWide, styles.portfolioSection]}>
+              <View style={styles.sectionIntro}>
+                <Text style={styles.eyebrow}>OUR SERVICES</Text>
+                <Text accessibilityRole="header" style={[styles.sectionTitle, desktop && styles.sectionTitleWide]}>
+                  What We Do
+                </Text>
+                <Text style={[styles.bodyText, desktop && styles.bodyTextWide, styles.centerText]}>
+                  Turning moments into lasting memories. We provide photography services designed for different
+                  occasions and milestones. From personal portraits to important celebrations, our goal is to capture
+                  every moment naturally and beautifully.
+                </Text>
+              </View>
+              <Text style={[styles.storyNote, desktop && styles.storyNoteWide]}>
+                {'Real People\nReal Moments\nReal Stories'}
+              </Text>
+              <View style={[styles.portfolioGrid, desktop && styles.portfolioGridWide]}>
+                {portfolio.map(({ image, label }) => (
+                  <View key={label} style={[styles.portfolioItem, desktop && styles.portfolioItemWide]}>
+                    <Text style={styles.portfolioLabel}>{label}</Text>
+                    <Image contentFit="cover" source={image} style={styles.portfolioImage} accessible={false} />
+                  </View>
+                ))}
+              </View>
+              <View style={styles.portfolioClosing}>
+                <Text style={styles.eyebrow}>MORE THAN JUST PHOTOS</Text>
+                <Text style={[styles.scriptQuote, desktop && styles.scriptQuoteWide]}>
+                  We capture the moments you&apos;ll cherish forever.
+                </Text>
+              </View>
+            </View>
+
+            <View style={[styles.section, desktop && styles.sectionWide]}>
+              <Text accessibilityRole="header" style={[styles.sectionTitle, desktop && styles.sectionTitleWide, styles.centerText]}>
+                Why Choose Us
+              </Text>
+              <View style={[styles.advantages, desktop && styles.advantagesWide]}>
+                <WhyChooseRow wide={desktop} description="Quality photography for every session." title="Professional Service">
+                  <HeadsetIcon />
+                </WhyChooseRow>
+                <WhyChooseRow wide={desktop} description="Photos that preserve meaningful experiences." title="Memorable Moments">
+                  <BookIcon />
+                </WhyChooseRow>
+                <WhyChooseRow wide={desktop} description="Sessions suited to each client and occasion." title="Personalized Experience">
+                  <AlbumsIcon />
+                </WhyChooseRow>
+              </View>
+              <Image contentFit="cover" source={require('@/assets/images/about/about-thank-you.png')}
+                style={styles.thankYouImage} accessibilityLabel="Thank you for being part of our story." />
+            </View>
+
+            <View style={[styles.section, desktop && styles.sectionWide, styles.contactSection]}>
+              <View style={styles.sectionIntro}>
+                <Text style={styles.eyebrow}>CONTACT US</Text>
+                <Text accessibilityRole="header" style={[styles.sectionTitle, desktop && styles.sectionTitleWide, styles.centerText]}>
+                  We&apos;d love to hear from you!
+                </Text>
+                <Text style={[styles.bodyText, styles.centerText]}>
+                  Have a question, a special request, or want to book a session?
+                </Text>
+                <Text style={[styles.bodyText, styles.centerText]}>We&apos;re here to help.</Text>
+              </View>
+
+              <View style={styles.contactCardsWrap}>
+                <ContactCard lines={["We're just a call away.", '+63 912 345 6789']}
+                  onPress={() => Linking.openURL('tel:+639123456789')} title="Call Us">
+                  <PhoneIcon />
+                </ContactCard>
+                <ContactCard lines={['Send us a message anytime.', 'photosync.studio@gmail.com']}
+                  onPress={() => Linking.openURL('mailto:photosync.studio@gmail.com')} title="Email Us">
+                  <MailIcon />
+                </ContactCard>
+                <ContactCard lines={['Stay updated with our latest works.', '@photosync.studio']} title="Follow Us">
+                  <ShareIcon />
+                </ContactCard>
+                <ContactCard lines={["We'd be happy to meet you in person.", STUDIO_ADDRESS]} title="Visit Our Studio">
+                  <LocationIcon />
+                </ContactCard>
+                <ContactCard
+                  lines={[
+                    businessHours || (settingsError ? 'Unable to load business hours.' : settings
+                      ? 'Please contact the studio for business hours.' : 'Loading business hours...'),
+                    ...(settingsError ? ['Tap to retry.'] : []),
+                  ]}
+                  onPress={settingsError ? refreshSettings : undefined}
+                  title="Business Hours">
+                  <TimeIcon />
+                </ContactCard>
+              </View>
+
+              <View style={styles.bookingPanel}>
+                <Text style={styles.eyebrow}>LET US TELL YOUR STORY THROUGH PHOTOGRAPHS</Text>
+                <Pressable accessibilityRole="button" onPress={() => router.push('/services')}
+                  style={({ pressed }) => [styles.bookButton, pressed && styles.pressed]}>
+                  <Text style={styles.bookText}>Book a session</Text>
+                </Pressable>
+              </View>
+            </View>
           </View>
-
-          <Text style={styles.eyebrow}>OUR STORY</Text>
-          <Text style={styles.sectionTitle}>A Story Built on Passion</Text>
-          <Text style={styles.bodyText}>
-            PhotoSync was built on a simple belief - that every moment is worth remembering.
-          </Text>
-          <Image contentFit="cover" source={require('@/assets/images/about/about-story-main.png')} style={styles.storyImage} />
-          <Text style={styles.bodyText}>
-            What started as a love for photography has grown into a studio dedicated to capturing authentic
-            stories through timeless images. We value people, creativity, and the moments that matter, and we
-            continue to strive to make photography a meaningful experience for everyone.
-          </Text>
-          <Image
-            contentFit="cover"
-            source={require('@/assets/images/about/about-story-secondary.png')}
-            style={[styles.storyImage, styles.storyImageTall]}
-          />
-          <Text style={styles.scriptQuote}>Real People{'\n'}Real Moments{'\n'}Real Stories</Text>
-
-          <Text style={[styles.eyebrow, styles.centerText]}>OUR SERVICES</Text>
-          <Text style={[styles.sectionTitle, styles.centerText]}>What We Do</Text>
-          <Text style={[styles.bodyText, styles.centerText]}>
-            Turning moments into lasting memories. We provide photography services designed for different
-            occasions and milestones. From personal portraits to important celebrations, our goal is to capture
-            every moment naturally and beautifully.
-          </Text>
-
-          {services.map((service) => (
-            <ServiceCard height={service.height} image={service.image} key={service.label} label={service.label} />
-          ))}
-
-          <Text style={styles.moreThanPhotos}>MORE THAN JUST PHOTOS</Text>
-          <Text style={styles.scriptQuoteCenter}>We capture the moments you&apos;ll cherish forever.</Text>
-          <Image contentFit="cover" source={require('@/assets/images/about/about-thank-you.png')} style={styles.wideImage} />
-        </View>
-
-        <View style={styles.lowerSection}>
-          <Text style={[styles.sectionTitleLarge, styles.centerText]}>Why Choose Us</Text>
-
-          <WhyChooseRow
-            description="Quality photography for every session."
-            title="Professional Service">
-            <HeadsetIcon />
-          </WhyChooseRow>
-          <WhyChooseRow
-            description="Photos that preserve meaningful experiences."
-            title="Memorable Moments">
-            <BookIcon />
-          </WhyChooseRow>
-          <WhyChooseRow
-            description="Sessions suited to each client and occasion."
-            title="Personalized Experience">
-            <AlbumsIcon />
-          </WhyChooseRow>
-
-          <Image contentFit="cover" source={require('@/assets/images/about/about-studio-visit.png')} style={styles.wideImage} />
-
-          <Text style={[styles.eyebrow, styles.centerText, { marginTop: 40 }]}>CONTACT US</Text>
-          <Text style={[styles.sectionTitleLarge, styles.centerText]}>We&apos;d love to hear from you!</Text>
-          <Text style={[styles.bodyText, styles.centerText]}>
-            Have a question, a special request, or want to book a session?{'\n\n'}We&apos;re here to help.
-          </Text>
-
-          <View style={styles.contactCardsWrap}>
-            <ContactCard
-              lines={["We're just a call away.", '+63 912 345 6789']}
-              onPress={() => Linking.openURL('tel:+639123456789')}
-              title="Call Us">
-              <PhoneIcon />
-            </ContactCard>
-            <ContactCard
-              lines={['Send us a message anytime.', 'photosync.studio@gmail.com']}
-              onPress={() => Linking.openURL('mailto:photosync.studio@gmail.com')}
-              title="Email Us">
-              <MailIcon />
-            </ContactCard>
-            <ContactCard
-              lines={['Stay updated with our latest works.', '@photosync.studio']}
-              title="Follow Us">
-              <ShareIcon />
-            </ContactCard>
-            <ContactCard
-              lines={["We'd be happy to meet you in person.", STUDIO_ADDRESS]}
-              title="Visit Our Studio">
-              <LocationIcon />
-            </ContactCard>
-            <ContactCard
-              lines={[
-                businessHours || (settingsError ? 'Unable to load business hours.' : settings
-                  ? 'Please contact the studio for business hours.' : 'Loading business hours...'),
-                ...(settingsError ? ['Tap to retry.'] : []),
-              ]}
-              onPress={settingsError ? refreshSettings : undefined}
-              title="Business Hours">
-              <TimeIcon />
-            </ContactCard>
-          </View>
-
-          <Text style={styles.footerText}>
-            PhotoSync Photography Studio
-          </Text>
-        </View>
+        </ImageBackground>
       </ScrollView>
+      <ClientMessagesLauncher desktop={desktop} navHeight={navHeight} />
     </View>
   );
 }
 
-function ServiceCard({ height = 300, image, label }: ServiceCardProps) {
+function WhyChooseRow({ children, description, title, wide }: WhyChooseRowProps) {
   return (
-    <View style={[styles.serviceCard, { height }]}>
-      <Image contentFit="cover" source={image} style={styles.serviceImage} />
-      <View style={styles.serviceLabelBadge}>
-        <Text style={styles.serviceLabel}>{label}</Text>
-      </View>
-    </View>
-  );
-}
-
-function WhyChooseRow({ children, description, title }: WhyChooseRowProps) {
-  return (
-    <View style={styles.whyRow}>
+    <View style={[styles.whyRow, wide && styles.whyRowWide]}>
       <View style={styles.iconCircle}>{children}</View>
       <View style={styles.whyTextWrap}>
         <Text style={styles.whyTitle}>{title}</Text>

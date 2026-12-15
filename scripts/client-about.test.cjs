@@ -103,23 +103,30 @@ function nodes(node) {
   if (Array.isArray(node)) return node.flatMap(nodes);
   return node && typeof node === 'object' ? [node, ...nodes(node.props?.children)] : [];
 }
-function about(settings, error = false) {
+function about(settings, error = false, width = 390) {
+  const routes = [], contactLinks = [];
   const screen = load('src/app/(client)/about.tsx', {
     'react/jsx-runtime': { jsx, jsxs: jsx },
     '@/hooks/use-bottom-nav-height': { useBottomNavHeight: () => 85 },
     '@/hooks/use-client-nav-scroll': { useClientNavScroll: () => ({}) },
     '@/hooks/use-client-studio-settings': { useClientStudioSettings: () => ({ settings, error, refresh() {} }) },
+    '@/hooks/use-notification-unread-count': { useNotificationUnreadCount: () => ({ unreadCount: 2 }) },
+    '@/components/client-page-chrome': { ClientPageHeader: 'ClientPageHeader', ClientMessagesLauncher: 'ClientMessagesLauncher' },
+    '@/navigation/tab-navigation': load('src/navigation/tab-navigation.ts', {}),
     'expo-image': { Image: 'Image', ImageBackground: 'ImageBackground' },
+    'expo-router': { router: { push: (route) => routes.push(route) } },
     'expo-status-bar': { StatusBar: 'StatusBar' },
-    'react-native': { View: 'View', ScrollView: 'ScrollView', Text: 'Text', Pressable: 'Pressable', Linking: {} },
+    'react-native': { View: 'View', ScrollView: 'ScrollView', Text: 'Text', Pressable: 'Pressable',
+      Platform: { OS: 'web' }, useWindowDimensions: () => ({ width, fontScale: 1 }),
+      Linking: { openURL: (url) => contactLinks.push(url) } },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 24, bottom: 20 }) },
     'react-native-svg': {}, '@/styles/about.styles': { aboutStyles: {} },
   });
-  return nodes(screen.default());
+  return { tree: nodes(screen.default()), routes, contactLinks };
 }
 
 test('About shows the real address in Visit Our Studio and only the saved business hours', () => {
-  const tree = about({ businessHours: 'Mon-Sat, 9:00 AM - 4:00 PM' });
+  const { tree } = about({ businessHours: 'Mon-Sat, 9:00 AM - 4:00 PM' });
   const address = tree.find((node) => node.props?.title === 'Visit Our Studio');
   assert.match(address.props.lines.join(' '), /Lacor Building, Doors 1-3, Sobrecary St/);
   assert.doesNotMatch(address.props.lines.join(' '), /123 Lens/);
@@ -132,8 +139,22 @@ test('Unloaded, missing, and failed business hours never display a fabricated sc
     [null, false, /Loading/], [{ businessHours: '' }, false, /contact the studio/],
     [null, true, /Unable to load/],
   ]) {
-    const hours = about(settings, error).find((node) => node.props?.title === 'Business Hours');
+    const hours = about(settings, error).tree.find((node) => node.props?.title === 'Business Hours');
     assert.match(hours.props.lines[0], expected);
     assert.equal(typeof hours.props.onPress, error ? 'function' : 'undefined');
+  }
+});
+
+test('About adapts its shared header and preserves contact and booking destinations', () => {
+  for (const width of [390, 1440]) {
+    const { tree, routes, contactLinks } = about(null, false, width);
+    const header = tree.find((node) => node.type === 'ClientPageHeader');
+    assert.equal(header.props.active, '/about');
+    assert.equal(header.props.desktop, width === 1440);
+    tree.find((node) => node.props?.title === 'Call Us').props.onPress();
+    tree.find((node) => node.props?.title === 'Email Us').props.onPress();
+    assert.deepEqual(contactLinks, ['tel:+639123456789', 'mailto:photosync.studio@gmail.com']);
+    tree.find((node) => node.type === 'Pressable' && node.props.children?.props?.children === 'Book a session').props.onPress();
+    assert.deepEqual(routes, ['/services']);
   }
 });

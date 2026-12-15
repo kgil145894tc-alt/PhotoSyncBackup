@@ -9,7 +9,7 @@ import { CLIENT_TAB_ITEMS } from '@/navigation/tab-navigation';
 import { homeStyles as styles } from '@/styles/home.styles';
 
 export function ClientPageHeader({ active, desktop, unreadNotificationCount }: {
-  active: '/home' | '/services';
+  active: '/home' | '/services' | '/about';
   desktop: boolean;
   unreadNotificationCount: number | null;
 }) {

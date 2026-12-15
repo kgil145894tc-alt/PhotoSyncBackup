@@ -15,7 +15,7 @@ export const unstable_settings = { initialRouteName: 'home' };
 export default function ClientLayout() {
   const pathname = usePathname();
   const { width, fontScale } = useWindowDimensions();
-  const desktopHeader = (pathname === '/home' || pathname === '/services') &&
+  const desktopHeader = (pathname === '/home' || pathname === '/services' || pathname === '/about') &&
     usesClientPageHeader(Platform.OS, width, fontScale);
   const showBottomNav = !desktopHeader && isBottomNavVisible(pathname);
   const reduceMotion = useReducedMotionPreference();
