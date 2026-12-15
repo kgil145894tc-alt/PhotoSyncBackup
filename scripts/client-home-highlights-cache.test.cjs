@@ -454,31 +454,61 @@ function nodesIn(tree) {
   return nodes;
 }
 const textIn = (nodes) => nodes.filter((node) => node.type === 'Text').map((node) => node.props.children).join(' ');
-function homeHarness(cache) {
+const homeStyles = loadModule('src/styles/home.styles.ts', {
+  'react-native': { StyleSheet: { create: (style) => style, absoluteFill: {} } },
+});
+const homeTabs = loadModule('src/navigation/tab-navigation.ts');
+const homeSvg = { default: 'Svg', Defs: 'Defs', LinearGradient: 'LinearGradient', Path: 'Path', Rect: 'Rect', Stop: 'Stop' };
+
+function homeHarness(cache, { width = 400, platform = 'web', fontScale = 1, messaging = false } = {}) {
   const hook = hookHarness(cache), navigation = [];
   let notificationRetries = 0;
   const { HomeHighlights } = loadModule('src/components/home-highlights.tsx', {
     'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' }, 'expo-image': { Image: 'Image' },
     'react-native': { Pressable: 'Pressable', Text: 'Text', View: 'View' },
-    '@/styles/responsive.styles': { responsiveStyles: {} },
+    'react-native-svg': homeSvg, '@/styles/home.styles': homeStyles,
   });
   const { default: Home } = loadModule('src/app/(client)/home.tsx', {
     'react/jsx-runtime': { jsx, jsxs: jsx }, 'expo-image': { Image: 'Image' }, 'expo-status-bar': { StatusBar: 'StatusBar' },
-    'expo-router': { router: { push: (route) => navigation.push(route) } },
-    'react-native': { Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', View: 'View' },
-    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 20, bottom: 10 }) },
-    'react-native-svg': { default: 'Svg', Path: 'Path' },
+    'expo-router': { Link: 'Link', router: { push: (route) => navigation.push(route) } },
+    'react-native': { Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', View: 'View',
+      Platform: { OS: platform }, useWindowDimensions: () => ({ width, fontScale }),
+      StyleSheet: { flatten: (styles) => Object.assign({}, ...styles) } },
+    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 20, bottom: 10, right: 0 }) },
+    'react-native-svg': homeSvg,
     '@/hooks/use-bottom-nav-height': { useBottomNavHeight: () => 70 },
     '@/hooks/use-client-nav-scroll': { useClientNavScroll: () => ({}) },
     '@/hooks/use-client-home-highlights': { useClientHomeHighlights: hook.render },
     '@/hooks/use-notification-unread-count': { useNotificationUnreadCount: () => ({ unreadCount: 2,
       error: 'Offline count', isRefreshing: false, refresh: async () => { notificationRetries++; } }) },
-    '@/components/home-highlights': { HomeHighlights }, '@/styles/responsive.styles': { responsiveStyles: {} },
+    '@/hooks/use-messaging': { useMessagingCapability: () => ({ enabled: messaging, role: 'client' }),
+      useMessagingUnreadCount: () => 3 },
+    '@/navigation/tab-navigation': homeTabs,
+    '@/components/home-highlights': { HomeHighlights }, '@/styles/home.styles': homeStyles,
   });
   return { hook, render: () => nodesIn(Home()), navigation, notificationRetries: () => notificationRetries };
 }
 const highlightCards = (nodes) => nodes.filter((node) => node.type === 'Pressable' && node.props.accessibilityHint === 'Opens this service.');
 const highlightRetry = (nodes) => nodes.find((node) => node.props.accessibilityLabel === 'Retry loading highlights');
+
+test('Desktop Home exposes existing client routes and the messaging launcher respects capability', () => {
+  const cache = setup(async () => photos());
+  const desktop = homeHarness(cache, { width: 1440, messaging: true });
+  const nodes = desktop.render();
+  const links = nodes.filter((node) => node.type === 'Link');
+  assert.deepEqual(links.map((node) => node.props.href), ['/home', '/services', '/book', '/about', '/profile']);
+  for (const link of links) {
+    assert.equal(link.props.children.props.style.flexDirection, 'row', 'The DOM link must receive flat CSS properties');
+  }
+  assert.equal(links.at(-1).props.children.props.style.borderWidth, 1);
+  assert.equal(nodes.find((node) => node.props.accessibilityLabel === 'Home page').props['aria-current'], 'page');
+  nodes.find((node) => node.props.accessibilityLabel === 'Open messages, 3 unread').props.onPress();
+  assert.deepEqual(desktop.navigation, ['/messages']);
+  const small = homeHarness(cache, { width: 390 }).render();
+  assert.ok(!small.some((node) => node.type === 'Link' || node.props.accessibilityLabel === 'Open messages, 3 unread'));
+  assert.ok(!homeHarness(cache, { platform: 'ios', width: 1200 }).render().some((node) => node.type === 'Link'));
+  assert.ok(!homeHarness(cache, { width: 1440, fontScale: 1.6 }).render().some((node) => node.type === 'Link'));
+});
 
 test('Home shows initial placeholders once, then keeps cards through stale navigation and background refresh', async () => {
   let time = 0, reads = 0, result = photos();
@@ -573,7 +603,7 @@ test('The highlights retry is disabled while a retry is pending, with retained i
   const { HomeHighlights } = loadModule('src/components/home-highlights.tsx', {
     'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' }, 'expo-image': { Image: 'Image' },
     'react-native': { Pressable: 'Pressable', Text: 'Text', View: 'View' },
-    '@/styles/responsive.styles': { responsiveStyles: {} },
+    'react-native-svg': homeSvg, '@/styles/home.styles': homeStyles,
   });
   const nodes = nodesIn(HomeHighlights({ items: photos(), isLoading: false, isRefreshing: true,
     error: 'Offline', onRetry() {}, onSelect() {} }));

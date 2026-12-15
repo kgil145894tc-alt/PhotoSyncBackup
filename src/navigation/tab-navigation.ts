@@ -145,6 +145,10 @@ export function isPathInTabSection(pathname: string): boolean {
   );
 }
 
+export function usesClientPageHeader(platform: string, width: number, fontScale: number) {
+  return platform === 'web' && width / fontScale >= 1000;
+}
+
 export function isBottomNavVisible(pathname: string): boolean {
   return (
     getTabItems(pathname).some((item) => pathname === item.route) ||

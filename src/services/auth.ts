@@ -206,25 +206,28 @@ export async function getSignedInUserRole(): Promise<UserRole | null> {
     return null;
   }
 
-  const { data: sessionData } = await withTimeout(
+  const { data: sessionData, error: sessionError } = await withTimeout(
     supabase.auth.getSession(),
     'Checking your session is taking too long. Please log in again.',
   );
+  if (sessionError) throw sessionError;
 
   if (sessionData.session?.user) {
     return getUserRole(sessionData.session.user.id);
   }
 
-  const { data, error } = await withTimeout(
-    supabase.auth.getUser(),
-    'Checking your session is taking too long. Please log in again.',
-  );
+  return null;
+}
 
-  if (error || !data.user) {
-    return null;
-  }
+const invalidSessionCodes = new Set([
+  'bad_jwt', 'session_expired', 'session_not_found', 'refresh_token_not_found',
+  'refresh_token_already_used', 'user_not_found', 'PGRST301', 'PGRST303',
+]);
 
-  return getUserRole(data.user.id);
+export function isInvalidPhotoSyncSession(error: unknown) {
+  if (typeof error !== 'object' || error === null) return false;
+  const { code, name } = error as { code?: string; name?: string };
+  return name === 'AuthSessionMissingError' || (typeof code === 'string' && invalidSessionCodes.has(code));
 }
 
 export async function sendPasswordResetEmail(email: string, source: 'web' | 'app' = 'web'): Promise<AuthResult> {
@@ -342,10 +345,11 @@ async function getUserRole(userId: string): Promise<UserRole> {
     return 'client';
   }
 
-  const { data } = await withTimeout(
+  const { data, error } = await withTimeout(
     supabase.from('profiles').select('role').eq('id', userId).maybeSingle(),
     'Login succeeded, but checking your role took too long.',
   );
+  if (error) throw error;
 
   return data?.role === 'admin' ? 'admin' : 'client';
 }

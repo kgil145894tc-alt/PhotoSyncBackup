@@ -19,6 +19,11 @@ function loadModule(file, imports, globals = {}) {
 }
 
 const plain = (value) => JSON.parse(JSON.stringify(value));
+const authImports = (supabase) => ({
+  '@/lib/supabase': { supabase },
+  '@/services/profile': {},
+});
+const { isInvalidPhotoSyncSession } = loadModule('src/services/auth.ts', authImports(null));
 const drainMicrotasks = async () => { for (let step = 0; step < 20; step++) await Promise.resolve(); };
 function fakeTimers() {
   let now = 0, nextId = 0;
@@ -74,7 +79,7 @@ function setupHook({ connected = true, initialEvent, sessionRead } = {}) {
       if (sessionRead) return sessionRead();
       return new Promise((resolve, reject) => { sessions.push({ resolve, reject }); });
     } } } : null },
-    '@/services/auth': { getSignedInUserRole: () => {
+    '@/services/auth': { isInvalidPhotoSyncSession, getSignedInUserRole: () => {
       assert.equal(insideAuth, false, 'Role read must be outside the auth callback');
       return new Promise((resolve, reject) => { reads.push({ resolve, reject }); });
     } },
@@ -87,6 +92,38 @@ function setupHook({ connected = true, initialEvent, sessionRead } = {}) {
     retry: initial.retryStartup, flush: () => timers.advance(), advance: timers.advance,
     timers: timers.count, updates: () => updates, unsubscribed: () => unsubscribed };
 }
+
+test('Rejected stored sessions release the login route, including when a token becomes invalid during role lookup', async () => {
+  const signedOut = { isLoading: false, role: null, startupError: null };
+  for (const error of [{ code: 'refresh_token_not_found' }, { name: 'AuthSessionMissingError' }]) {
+    const h = setupHook({ sessionRead: async () => ({ data: { session: null }, error }) });
+    await h.flush();
+    assert.deepEqual(plain(h.read()), signedOut);
+    assert.equal(h.timers(), 0);
+    h.cleanup();
+  }
+  const h = setupHook({ initialEvent: 'account-a' });
+  await h.flush();
+  h.reads[0].reject({ code: 'PGRST301' });
+  await h.flush();
+  assert.deepEqual(plain(h.read()), signedOut);
+  h.auth('SIGNED_IN', 'account-a');
+  await h.flush();
+  h.reads[1].resolve('client');
+  await h.flush();
+  assert.equal(h.read().role, 'client');
+  h.cleanup();
+});
+
+test('Invalid credentials return a friendly error before any role or session restoration work', async () => {
+  const { signInWithPhotoSync } = loadModule('src/services/auth.ts', authImports({
+    auth: { signInWithPassword: async () => ({ data: { user: null, session: null },
+      error: { code: 'invalid_credentials', message: 'Invalid login credentials' } }) },
+    from: () => assert.fail('Login failure must not read the profile'),
+  }));
+  assert.deepEqual(plain(await signInWithPhotoSync('client@example.test', 'test-only-password')),
+    { message: 'Incorrect email or password.' });
+});
 
 for (const role of ['client', 'admin']) {
   test(`Restoring ${role} hides routes until its role is known`, async () => {

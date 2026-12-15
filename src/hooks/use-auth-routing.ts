@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { supabase } from '@/lib/supabase';
 import { getAuthStorageDiagnosticCode } from '@/lib/auth-storage';
-import { getSignedInUserRole } from '@/services/auth';
+import { getSignedInUserRole, isInvalidPhotoSyncSession } from '@/services/auth';
 import { type UserRole } from '@/types/auth';
 
 type AuthRoutingState = { isLoading: boolean; role: UserRole | null; startupError: string | null };
@@ -61,6 +61,11 @@ export function useAuthRoutingState() {
       setState({ isLoading: false, role, startupError: null });
     }
 
+    function handleRestoreError(error: unknown) {
+      if (isInvalidPhotoSyncSession(error)) acceptSession(null);
+      else failRestoration();
+    }
+
     function acceptSession(nextAccountId: string | null) {
       if (!isActive) return;
 
@@ -89,10 +94,10 @@ export function useAuthRoutingState() {
         void Promise.resolve().then(() => getSignedInUserRole()).then((role) => {
           if (isActive && requestVersion === checkVersion) {
             if (role) finishRestoration(role);
-            else failRestoration();
+            else acceptSession(null);
           }
-        }).catch(() => {
-          if (isActive && requestVersion === checkVersion) failRestoration();
+        }).catch((error: unknown) => {
+          if (isActive && requestVersion === checkVersion) handleRestoreError(error);
         });
       }, 0);
     }
@@ -117,9 +122,9 @@ export function useAuthRoutingState() {
         return auth.getSession();
       }).then((result) => {
         if (!isCurrent() || !result) return;
-        if (result.error) { failRestoration(); return; }
+        if (result.error) { handleRestoreError(result.error); return; }
         acceptSession(result.data.session?.user.id ?? null);
-      }).catch(() => { if (isCurrent()) failRestoration(); });
+      }).catch((error: unknown) => { if (isCurrent()) handleRestoreError(error); });
     }
 
     retryRef.current = bootstrap;
