@@ -342,9 +342,9 @@ test('Client collection virtualizes rows, shows global filter totals and owns pu
     activeFilter: 'pending', isLoading: false, hasMore: true, onSelect: (item) => { selected = item; },
     onFilterChange: () => {}, onRefresh: () => { pulls++; }, onLoadMore: () => { pages++; } });
   assert.equal(list.type, 'FlatList'); assert.equal(list.props.data.length, 1);
-  list.props.onRefresh(); list.props.ListFooterComponent.props.onPress();
+  list.props.onRefresh(); list.props.ListFooterComponent.props.children.props.onPress();
   assert.equal(pulls, 1); assert.equal(pages, 1);
-  list.props.renderItem({ item: booking('one') }).props.onPress(); assert.equal(selected.id, 'one');
+  list.props.renderItem({ item: booking('one') }).props.children.props.onPress(); assert.equal(selected.id, 'one');
   const nodes = [];
   const visit = (node) => { if (Array.isArray(node)) return node.forEach(visit); if (!node || typeof node !== 'object') return;
     nodes.push(node); visit(node.props?.children); };

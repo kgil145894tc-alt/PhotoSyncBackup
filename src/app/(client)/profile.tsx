@@ -1,4 +1,3 @@
-import { useBottomNavHeight } from '@/hooks/use-bottom-nav-height';
 import { useClientNavScroll } from '@/hooks/use-client-nav-scroll';
 import { useMountedRef } from '@/hooks/use-mounted-ref';
 import { useClientProfile } from '@/hooks/use-client-profile';
@@ -9,8 +8,8 @@ import { RefreshControl } from 'react-native';
 import { LogoutConfirmationModal } from '@/components/logout-confirmation-modal';
 import { showAppAlert } from '@/components/app-alert';
 import { signOutPhotoSync } from '@/services/auth';
-import { ProfileLoadNotice, ProfileOverview, ProfilePage } from '@/components/client-profile-view';
-import { MessagingEntry } from '@/features/messaging/messaging-entry';
+import { ProfileLoadNotice, ProfileOverview } from '@/components/client-profile-view';
+import { ClientAccountBanner, ClientAccountPage, ClientAccountScroll, useClientAccountLayout } from '@/components/client-account-page';
 
 export default function ProfileScreen() {
   const state = useClientProfile();
@@ -19,7 +18,7 @@ export default function ProfileScreen() {
 
 function ProfileContent({ state }: { state: ReturnType<typeof useClientProfile> }) {
   const mounted = useMountedRef();
-  const navHeight = useBottomNavHeight();
+  const { desktop, wide, bottomPadding } = useClientAccountLayout();
   const navScroll = useClientNavScroll();
   const [isLogoutModalVisible, setIsLogoutModalVisible] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
@@ -43,27 +42,30 @@ function ProfileContent({ state }: { state: ReturnType<typeof useClientProfile> 
   }
 
   return (
-    <ProfilePage title="My Profile" footerInset={navHeight} navScroll={navScroll}
-      refreshControl={<RefreshControl refreshing={!state.isLoading && state.isRefreshing}
-        enabled={Boolean(state.accountId) && !isSigningOut}
-        onRefresh={() => { if (!isSigningOut) void state.refresh(); }} />}>
-      <ProfileLoadNotice error={state.error} isRefreshing={state.isRefreshing}
-        onRetry={() => { void state.refresh(); }} />
-      <MessagingEntry role="client" />
-      <ProfileOverview
-        profile={state.profile}
-        isLoading={state.isLoading}
-        onEdit={() => router.push('/profile/edit')}
-        onBookings={() => router.push('/book')}
-        onServices={() => router.push('/services')}
-        onLogout={() => setIsLogoutModalVisible(true)}
-      />
-      <LogoutConfirmationModal
-        isLoading={isSigningOut}
-        onCancel={() => setIsLogoutModalVisible(false)}
-        onConfirm={handleConfirmLogout}
-        visible={isLogoutModalVisible}
-      />
-    </ProfilePage>
+    <ClientAccountPage>
+      <ClientAccountScroll {...navScroll} wide={wide} bottomPadding={bottomPadding}
+        banner={<ClientAccountBanner active="/profile" title="My Profile" desktop={desktop} />}
+        refreshControl={<RefreshControl refreshing={!state.isLoading && state.isRefreshing}
+          enabled={Boolean(state.accountId) && !isSigningOut}
+          onRefresh={() => { if (!isSigningOut) void state.refresh(); }} />}>
+        <ProfileLoadNotice error={state.error} isRefreshing={state.isRefreshing}
+          onRetry={() => { void state.refresh(); }} />
+        <ProfileOverview
+          profile={state.profile}
+          wide={wide}
+          isLoading={state.isLoading}
+          onEdit={() => router.push('/profile/edit')}
+          onBookings={() => router.push('/book')}
+          onServices={() => router.push('/services')}
+          onLogout={() => setIsLogoutModalVisible(true)}
+        />
+        <LogoutConfirmationModal
+          isLoading={isSigningOut}
+          onCancel={() => setIsLogoutModalVisible(false)}
+          onConfirm={handleConfirmLogout}
+          visible={isLogoutModalVisible}
+        />
+      </ClientAccountScroll>
+    </ClientAccountPage>
   );
 }

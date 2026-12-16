@@ -96,7 +96,6 @@ function clientHarness(signOutPhotoSync) {
     }, useCallback: (callback) => callback },
     'expo-router': { router: { replace: (route) => routes.push(route) }, useFocusEffect: () => {} },
     'react-native': { RefreshControl: 'RefreshControl' },
-    '@/hooks/use-bottom-nav-height': { useBottomNavHeight: () => 70 },
     '@/hooks/use-client-nav-scroll': { useClientNavScroll: () => ({}) },
     '@/hooks/use-mounted-ref': { useMountedRef: () => mounted },
     '@/hooks/use-client-profile': { useClientProfile: () => ({ sessionKey: 1, accountId: 'client-a',
@@ -105,10 +104,11 @@ function clientHarness(signOutPhotoSync) {
     '@/components/logout-confirmation-modal': { LogoutConfirmationModal: 'LogoutConfirmationModal' },
     '@/components/app-alert': { showAppAlert: (...args) => alerts.push(args) },
     '@/components/client-profile-view': { ProfileLoadNotice: 'ProfileLoadNotice', ProfileOverview: 'ProfileOverview', ProfilePage: 'ProfilePage' },
-    '@/features/messaging/messaging-entry': { MessagingEntry: 'MessagingEntry' },
+    '@/components/client-account-page': { ClientAccountPage: 'ClientAccountPage', ClientAccountScroll: 'ClientAccountScroll',
+      ClientAccountBanner: 'ClientAccountBanner', useClientAccountLayout: () => ({ wide: true, desktop: true, bottomPadding: 120 }) },
     '@/services/profile': {}, '@/services/auth': { signOutPhotoSync },
   });
-  function render() { index = 0; const wrapper = Screen(); return wrapper.type(wrapper.props).props.children; }
+  function render() { index = 0; const wrapper = Screen(); return wrapper.type(wrapper.props).props.children.props.children; }
   return { modal: () => render().find((node) => node.type === 'LogoutConfirmationModal').props,
     routes, alerts, mounted, updateCount: () => updates };
 }

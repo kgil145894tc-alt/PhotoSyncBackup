@@ -1,4 +1,3 @@
-import { useBottomNavHeight } from '@/hooks/use-bottom-nav-height';
 import { useClientNavScroll } from '@/hooks/use-client-nav-scroll';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
@@ -22,7 +21,7 @@ import { setSelectedPackage } from '@/services/booking-draft';
 import { getClientReschedulePackage } from '@/services/client-bookings';
 import { bookingEmptyStyles as styles } from '@/styles/booking-empty.styles';
 import { clientBookingsStyles as bookingStyles } from '@/styles/client-bookings.styles';
-import { MobilePage } from '@/components/mobile-page';
+import { ClientAccountBanner, ClientAccountPage, ClientAccountScroll, useClientAccountLayout } from '@/components/client-account-page';
 import { type AdminBookingRequest } from '@/types/admin-bookings';
 import {
   BookingCollection,
@@ -44,9 +43,8 @@ function BookingContent({ state, bookingId, activeFilter, onFilterChange }: {
   state: ReturnType<typeof usePagedClientBookings>; bookingId?: string;
   activeFilter: BookingFilter; onFilterChange: (filter: BookingFilter) => void;
 }) {
-  const navHeight = useBottomNavHeight();
+  const { desktop, wide, bottomPadding } = useClientAccountLayout();
   const navScroll = useClientNavScroll();
-  const insets = useSafeAreaInsets();
   const mounted = useMountedRef();
   const focused = useRef(false);
   const acting = useRef(false);
@@ -146,31 +144,33 @@ function BookingContent({ state, bookingId, activeFilter, onFilterChange }: {
     }
   }, [bookingId, bookings, cancelTargetId, error, hasLoaded, isCurrentSession, isFresh, isRefreshing, setCancelTargetId]));
 
+  const banner = <ClientAccountBanner active="/book" desktop={desktop}
+    title={bookingId ? 'Booking Details' : 'My Bookings'}
+    onBack={bookingId ? () => router.setParams({ bookingId: undefined }) : undefined} />;
+
   return (
-    <MobilePage
-      title={displayedBooking ? 'Booking Details' : 'My Bookings'}
-      back={Boolean(bookingId)}
-      onBack={() => {
-        router.setParams({ bookingId: undefined });
-      }}
-      footerInset={navHeight}
-      navScroll={navScroll}
-      scrollable={Boolean(bookingId)}
-      refreshControl={<RefreshControl refreshing={!isLoading && isRefreshing} onRefresh={refreshBookings} />}
-    >
-      {bookingId && error ? <Text accessibilityRole="alert" style={bookingStyles.body}>{error}</Text> : null}
-      {displayedBooking ? (
-        <BookingDetailView
-          booking={displayedBooking}
-          assignmentLookups={assignmentLookups}
-          isRescheduling={reschedulingBookingId === displayedBooking.id}
-          onCancel={() => { if (!acting.current && !isCancelling) setCancelTargetId(displayedBooking.id); }}
-          onReschedule={() => handleRescheduleBooking(displayedBooking)}
-        />
-      ) : bookingId ? (
-        <Text style={bookingStyles.body}>{isLoading ? 'Loading booking details…' : error ? '' : 'Booking unavailable.'}</Text>
+    <ClientAccountPage>
+      {bookingId ? (
+        <ClientAccountScroll {...navScroll} banner={banner} wide={wide} bottomPadding={bottomPadding}
+          refreshControl={<RefreshControl refreshing={!isLoading && isRefreshing} onRefresh={refreshBookings} />}>
+          {error ? <Text accessibilityRole="alert" style={bookingStyles.body}>{error}</Text> : null}
+          {displayedBooking ? (
+            <BookingDetailView
+              booking={displayedBooking}
+              wide={wide}
+              assignmentLookups={assignmentLookups}
+              isRescheduling={reschedulingBookingId === displayedBooking.id}
+              onCancel={() => { if (!acting.current && !isCancelling) setCancelTargetId(displayedBooking.id); }}
+              onReschedule={() => handleRescheduleBooking(displayedBooking)}
+            />
+          ) : (
+            <Text style={bookingStyles.body}>{isLoading ? 'Loading booking details…' : error ? '' : 'Booking unavailable.'}</Text>
+          )}
+        </ClientAccountScroll>
       ) : (
         <BookingCollection
+          banner={banner}
+          wide={wide}
           navScroll={navScroll}
           bookings={bookingsWithAssignments}
           assignmentLookups={assignmentLookups}
@@ -184,7 +184,7 @@ function BookingContent({ state, bookingId, activeFilter, onFilterChange }: {
           hasMore={state.hasMore}
           onRefresh={refreshBookings}
           onLoadMore={() => { void state.loadMore(); }}
-          bottomPadding={insets.bottom + navHeight + 24}
+          bottomPadding={bottomPadding}
           error={error}
         />
       )}
@@ -196,7 +196,7 @@ function BookingContent({ state, bookingId, activeFilter, onFilterChange }: {
           if (!isCancelling && !acting.current) setCancelTargetId(null);
         }}
       />
-    </MobilePage>
+    </ClientAccountPage>
   );
 }
 function CancelBookingDrawer({

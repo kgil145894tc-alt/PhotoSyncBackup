@@ -486,11 +486,12 @@ function homeHarness(cache, { width = 400, platform = 'web', fontScale = 1, mess
     '@/navigation/tab-navigation': homeTabs,
     '@/components/home-highlights': { HomeHighlights }, '@/styles/home.styles': homeStyles,
   };
+  const chrome = loadModule('src/components/client-page-chrome.tsx', imports);
   const { default: Home } = loadModule('src/app/(client)/home.tsx', {
-    ...imports,
-    '@/components/client-page-chrome': loadModule('src/components/client-page-chrome.tsx', imports),
+    ...imports, '@/components/client-page-chrome': chrome,
   });
-  return { hook, render: () => nodesIn(Home()), navigation, notificationRetries: () => notificationRetries };
+  return { hook, render: () => nodesIn(Home()), navigation, notificationRetries: () => notificationRetries,
+    renderLauncher: () => chrome.ClientMessagesLauncher({ desktop: homeTabs.usesClientPageHeader(platform, width, fontScale), navHeight: 70 }) };
 }
 const highlightCards = (nodes) => nodes.filter((node) => node.type === 'Pressable' && node.props.accessibilityHint === 'Opens this service.');
 const highlightRetry = (nodes) => nodes.find((node) => node.props.accessibilityLabel === 'Retry loading highlights');
@@ -506,10 +507,14 @@ test('Desktop Home exposes existing client routes and the messaging launcher res
   }
   assert.equal(links.at(-1).props.children.props.style.borderWidth, 1);
   assert.equal(nodes.find((node) => node.props.accessibilityLabel === 'Home page').props['aria-current'], 'page');
-  nodes.find((node) => node.props.accessibilityLabel === 'Open messages, 3 unread').props.onPress();
+  assert.ok(!nodes.some((node) => node.props.accessibilityLabel?.startsWith('Open messages')));
+  const launcher = desktop.renderLauncher();
+  assert.equal(launcher.props.accessibilityLabel, 'Open messages, 3 unread');
+  launcher.props.onPress();
   assert.deepEqual(desktop.navigation, ['/messages']);
-  const small = homeHarness(cache, { width: 390 }).render();
-  assert.ok(!small.some((node) => node.type === 'Link' || node.props.accessibilityLabel === 'Open messages, 3 unread'));
+  const small = homeHarness(cache, { width: 390 });
+  assert.ok(!small.render().some((node) => node.type === 'Link'));
+  assert.equal(small.renderLauncher(), null);
   assert.ok(!homeHarness(cache, { platform: 'ios', width: 1200 }).render().some((node) => node.type === 'Link'));
   assert.ok(!homeHarness(cache, { width: 1440, fontScale: 1.6 }).render().some((node) => node.type === 'Link'));
 });

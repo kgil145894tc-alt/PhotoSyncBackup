@@ -5,7 +5,7 @@ import { Platform, Pressable, ScrollView, Text, View, useWindowDimensions } from
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 
-import { ClientMessagesLauncher, ClientPageHeader } from '@/components/client-page-chrome';
+import { ClientPageHeader } from '@/components/client-page-chrome';
 import { HomeHighlights } from '@/components/home-highlights';
 import { useBottomNavHeight } from '@/hooks/use-bottom-nav-height';
 import { useClientHomeHighlights } from '@/hooks/use-client-home-highlights';
@@ -88,7 +88,6 @@ export default function HomePageScreen() {
             }} />
         </View>
       </ScrollView>
-      <ClientMessagesLauncher desktop={desktop} navHeight={navHeight} />
     </View>
   );
 }

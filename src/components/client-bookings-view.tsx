@@ -1,6 +1,7 @@
+import type { ReactNode } from 'react';
 import { Image, type ImageSource } from 'expo-image';
 import { router } from 'expo-router';
-import { FlatList, Pressable, ScrollView, Text, View } from 'react-native';
+import { FlatList, Pressable, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { MessagingEntry } from '@/features/messaging/messaging-entry';
 
@@ -11,7 +12,7 @@ import {
   formatShortBookingDate,
 } from '@/services/admin-bookings';
 import { clientBookingsStyles as styles } from '@/styles/client-bookings.styles';
-import { responsiveStyles } from '@/styles/responsive.styles';
+import { clientAccountContent, clientAccountContentWide } from '@/styles/responsive.styles';
 import type { ClientNavScrollProps } from '@/hooks/use-client-nav-scroll';
 import { type BookingCounts } from '@/types/booking-pages';
 import {
@@ -40,6 +41,8 @@ export function BookingCollection({
   bottomPadding = 24,
   error,
   navScroll,
+  banner,
+  wide = false,
 }: {
   bookings: AdminBookingRequest[];
   assignmentLookups: BookingAssignmentLookups;
@@ -56,6 +59,8 @@ export function BookingCollection({
   bottomPadding?: number;
   error?: string | null;
   navScroll?: ClientNavScrollProps;
+  banner?: ReactNode;
+  wide?: boolean;
 }) {
   const filteredBookings = bookings.filter((booking) =>
     isBookingInFilter(booking, activeFilter),
@@ -66,8 +71,7 @@ export function BookingCollection({
     <FlatList
       {...navScroll}
       style={{ flex: 1 }}
-      contentContainerStyle={[responsiveStyles.content, { paddingBottom: bottomPadding }]}
-      ListHeaderComponentStyle={{ gap: 16 }}
+      contentContainerStyle={[styles.listContent, { paddingBottom: bottomPadding }]}
       data={isLoading ? [] : filteredBookings}
       keyExtractor={(booking) => booking.id}
       initialNumToRender={6}
@@ -75,111 +79,64 @@ export function BookingCollection({
       windowSize={7}
       refreshing={!isLoading && isRefreshing}
       onRefresh={onRefresh}
-      renderItem={({ item }) => <BookingCard booking={item} assignmentLookups={assignmentLookups} onPress={() => onSelect(item)} />}
-      ListFooterComponent={hasMore ? <Pressable accessibilityRole="button" disabled={isRefreshing || isLoadingMore}
-        onPress={onLoadMore} style={[styles.secondaryButton, { marginTop: 16 }]}>
-        <Text style={styles.secondaryText}>{isLoadingMore ? 'Loading more…' : 'Load more'}</Text>
-      </Pressable> : null}
+      renderItem={({ item }) => (
+        <View style={[clientAccountContent, wide && clientAccountContentWide, styles.listRow]}>
+          <BookingCard booking={item} assignmentLookups={assignmentLookups} wide={wide} onPress={() => onSelect(item)} />
+        </View>
+      )}
+      ListFooterComponent={hasMore ? (
+        <View style={[clientAccountContent, wide && clientAccountContentWide, styles.listRow]}>
+          <Pressable accessibilityRole="button" disabled={isRefreshing || isLoadingMore}
+            onPress={onLoadMore} style={styles.secondaryButton}>
+            <Text style={styles.secondaryText}>{isLoadingMore ? 'Loading more…' : 'Load more'}</Text>
+          </Pressable>
+        </View>
+      ) : null}
       ListHeaderComponent={<>
-      {error ? <Text accessibilityRole="alert" style={styles.body}>{error}</Text> : null}
-      <View style={styles.intro}>
-        <View style={styles.introIcon}>
-          <BookingIcon name="camera" size={26} />
-        </View>
-        <View style={styles.copy}>
-          <Text style={styles.heading}>Your photo sessions</Text>
-          <Text style={styles.subtitle}>
-            Track requests, schedules, and studio updates.
-          </Text>
-        </View>
-      </View>
-      {(isLoading || total > 0) && (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.filters}
-        >
-          {filters.map((filter) => {
-            const selected = filter === activeFilter;
-            const count = counts ? filter === 'cancelled' ? counts.closed : counts[filter] : bookings.filter((booking) =>
-              isBookingInFilter(booking, filter),
-            ).length;
-            return (
-              <Pressable
-                key={filter}
-                accessibilityRole="button"
-                accessibilityLabel={`${formatFilterLabel(filter)} bookings${isLoading ? '' : `, ${count}`}`}
-                accessibilityState={{ selected }}
-                onPress={() => onFilterChange(filter)}
-                style={({ pressed }) => [
-                  styles.filter,
-                  selected && styles.activeFilter,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.filterText,
-                    selected && styles.activeFilterText,
-                  ]}
-                >
-                  {formatFilterLabel(filter)}
-                </Text>
-                {!isLoading && (
-                  <Text
-                    style={[
-                      styles.filterCount,
-                      selected && styles.activeFilterCount,
+        {banner}
+        <View style={[clientAccountContent, wide && clientAccountContentWide]}>
+          {error ? <Text accessibilityRole="alert" style={styles.body}>{error}</Text> : null}
+          <View style={[styles.toolbar, wide && styles.toolbarWide]}>
+            <View style={[styles.filters, wide && styles.filtersWide]}>
+              {filters.map((filter) => {
+                const selected = filter === activeFilter;
+                const count = counts ? filter === 'cancelled' ? counts.closed : counts[filter] : bookings.filter((booking) =>
+                  isBookingInFilter(booking, filter),
+                ).length;
+                return (
+                  <Pressable
+                    key={filter}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${formatFilterLabel(filter)} bookings${isLoading ? '' : `, ${count}`}`}
+                    accessibilityState={{ selected }}
+                    onPress={() => onFilterChange(filter)}
+                    style={({ pressed }) => [
+                      styles.filter,
+                      selected && styles.activeFilter,
+                      pressed && styles.pressed,
                     ]}
                   >
-                    {count}
-                  </Text>
-                )}
-              </Pressable>
-            );
-          })}
-        </ScrollView>
-      )}
-      {isLoading ? (
-        <View
-          accessibilityRole="progressbar"
-          accessibilityLabel="Loading bookings"
-          style={styles.skeleton}
-        >
-          {[0, 1].map((item) => (
-            <View
-              key={item}
-              style={[styles.card, { borderLeftColor: '#DCE5EE' }]}
-            >
-              <View style={styles.cardTop}>
-                <View
-                  style={[styles.thumbnail, { backgroundColor: '#E4EAF0' }]}
-                />
-                <View style={[styles.copy, { gap: 12 }]}>
-                  <View style={styles.skeletonBadge} />
-                  <View style={styles.skeletonLine} />
-                  <View style={[styles.skeletonLine, { width: '60%' }]} />
-                </View>
-              </View>
-              <View style={[styles.schedule, { minHeight: 64 }]} />
-            </View>
-          ))}
-        </View>
-      ) : !total ? (
-        error ? null : <BookingEmptyState />
-      ) : (
-        <>
-          <View style={styles.sectionHeader}>
-            <View style={[styles.copy, { flexBasis: 120 }]}>
-              <Text style={styles.sectionTitle}>
-                {activeFilter === 'all'
-                  ? 'All bookings'
-                  : `${formatFilterLabel(activeFilter)} bookings`}
-              </Text>
-              <Text style={styles.subtitle}>
-                {filteredTotal}{' '}
-                {filteredTotal === 1 ? 'session' : 'sessions'}
-              </Text>
+                    <Text
+                      style={[
+                        styles.filterText,
+                        selected && styles.activeFilterText,
+                      ]}
+                    >
+                      {formatFilterLabel(filter)}
+                    </Text>
+                    {!isLoading && (
+                      <Text
+                        style={[
+                          styles.filterCount,
+                          selected && styles.activeFilterCount,
+                        ]}
+                      >
+                        {count}
+                      </Text>
+                    )}
+                  </Pressable>
+                );
+              })}
             </View>
             <Pressable
               accessibilityRole="button"
@@ -189,50 +146,93 @@ export function BookingCollection({
                 pressed && styles.pressed,
               ]}
             >
-              <BookingIcon name="plus" size={17} />
-              <Text style={styles.linkText}>New booking</Text>
+              <BookingIcon name="plus" size={17} color="#FFFFFF" />
+              <Text style={styles.newBookingText}>New Booking</Text>
             </Pressable>
           </View>
-          {!filteredBookings.length && !error ? (
-            <View style={styles.filterEmpty}>
-              <BookingIcon name="calendar" size={30} />
-              <Text style={styles.heading}>
-                No {formatFilterLabel(activeFilter).toLowerCase()} bookings
-              </Text>
-              <Text style={styles.body}>
-                Your other sessions are still here. View all bookings to see
-                them.
-              </Text>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => onFilterChange('all')}
-                style={({ pressed }) => [
-                  styles.secondaryButton,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <Text style={styles.secondaryText}>View all bookings</Text>
-              </Pressable>
+          {isLoading ? (
+            <View
+              accessibilityRole="progressbar"
+              accessibilityLabel="Loading bookings"
+              style={styles.skeleton}
+            >
+              {[0, 1].map((item) => (
+                <View
+                  key={item}
+                  style={[styles.card, { borderLeftColor: '#DCE5EE' }]}
+                >
+                  <View style={styles.cardTop}>
+                    <View
+                      style={[styles.thumbnail, { backgroundColor: '#E4EAF0' }]}
+                    />
+                    <View style={[styles.copy, { gap: 12 }]}>
+                      <View style={styles.skeletonBadge} />
+                      <View style={styles.skeletonLine} />
+                      <View style={[styles.skeletonLine, { width: '60%' }]} />
+                    </View>
+                  </View>
+                  <View style={[styles.schedule, { minHeight: 64 }]} />
+                </View>
+              ))}
             </View>
-          ) : null}
-        </>
-      )}
-    </>}
+          ) : !total ? (
+            error ? null : <BookingEmptyState wide={wide} />
+          ) : (
+            <>
+              <View style={styles.sectionHeader}>
+                <View style={[styles.copy, { flexBasis: 120 }]}>
+                  <Text style={styles.sectionTitle}>
+                    {activeFilter === 'all'
+                      ? 'All bookings'
+                      : `${formatFilterLabel(activeFilter)} bookings`}
+                  </Text>
+                  <Text style={styles.subtitle}>
+                    {filteredTotal}{' '}
+                    {filteredTotal === 1 ? 'session' : 'sessions'}
+                  </Text>
+                </View>
+              </View>
+              {!filteredBookings.length && !error ? (
+                <View style={styles.filterEmpty}>
+                  <BookingIcon name="calendar" size={30} />
+                  <Text style={styles.heading}>
+                    No {formatFilterLabel(activeFilter).toLowerCase()} bookings
+                  </Text>
+                  <Text style={styles.body}>
+                    Your other sessions are still here. View all bookings to see
+                    them.
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => onFilterChange('all')}
+                    style={({ pressed }) => [
+                      styles.secondaryButton,
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <Text style={styles.secondaryText}>View all bookings</Text>
+                  </Pressable>
+                </View>
+              ) : null}
+            </>
+          )}
+        </View>
+      </>}
     />
   );
 }
 
-function BookingEmptyState() {
+function BookingEmptyState({ wide }: { wide: boolean }) {
   return (
-    <View style={styles.emptyCard}>
-      <View style={styles.emptyArt}>
+    <View style={[styles.emptyCard, wide && styles.emptyCardWide]}>
+      <View style={[styles.emptyArt, wide && styles.emptyArtWide]}>
         <Image
           source={require('@/assets/images/booking-empty-collage.png')}
           contentFit="contain"
           style={styles.collage}
         />
       </View>
-      <View style={styles.emptyCopy}>
+      <View style={[styles.emptyCopy, wide && styles.emptyCopyWide]}>
         <View style={styles.accent} />
         <Text style={styles.emptyTitle}>Your next memory starts here</Text>
         <Text style={styles.body}>
@@ -262,56 +262,56 @@ function BookingCard({
   booking,
   assignmentLookups,
   onPress,
+  wide,
 }: {
   booking: AdminBookingRequest;
   assignmentLookups: BookingAssignmentLookups;
   onPress: () => void;
+  wide: boolean;
 }) {
   const status = getBookingStatusStyle(booking.status);
   const assignment = getDisplayedAssignment(booking, assignmentLookups);
   const assignmentLabel = assignment?.members?.length
     ? [assignment.title, ...assignment.members].join(', ')
     : assignment?.title;
+  const date = formatShortBookingDate(booking.bookingDate);
+  const time = formatBookingTimeRange(booking.startTime, booking.endTime);
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={[`View ${booking.packageName}`, status.label, formatShortBookingDate(booking.bookingDate), assignmentLabel].filter(Boolean).join(', ')}
+      accessibilityLabel={[`View booking details for ${booking.packageName}`, booking.serviceName, status.label, date, time, assignmentLabel].filter(Boolean).join(', ')}
       onPress={onPress}
       style={({ pressed }) => [
         styles.card,
+        wide && styles.cardWide,
         { borderLeftColor: status.accent },
         pressed && styles.pressed,
       ]}
     >
-      <View style={styles.cardTop}>
-        <Image
-          source={getBookingImageSource(booking)}
-          contentFit="cover"
-          style={styles.thumbnail}
-        />
+      <View style={[styles.cardTop, wide && styles.cardTopWide]}>
+        <Image source={getBookingImageSource(booking)} contentFit="cover" accessible={false}
+          style={[styles.thumbnail, wide && styles.thumbnailWide]} />
         <View style={styles.copy}>
           <BookingBadge booking={booking} />
           <Text style={styles.packageTitle}>{booking.packageName}</Text>
           <Text style={styles.subtitle}>{booking.serviceName}</Text>
         </View>
       </View>
-      <View style={styles.schedule}>
-        <View style={styles.metaRow}>
-          <BookingIcon name="calendar" size={18} />
-          <Text style={styles.metaText}>
-            {formatShortBookingDate(booking.bookingDate)}
-          </Text>
+      <View style={[styles.cardInfo, wide && styles.cardInfoWide]}>
+        <View style={styles.schedule}>
+          <View style={styles.metaRow}>
+            <BookingIcon name="calendar" size={18} />
+            <Text style={styles.metaText}>{date}</Text>
+          </View>
+          <View style={styles.metaRow}>
+            <BookingIcon name="clock" size={18} />
+            <Text style={styles.metaText}>{time}</Text>
+          </View>
         </View>
-        <View style={styles.metaRow}>
-          <BookingIcon name="clock" size={18} />
-          <Text style={styles.metaText}>
-            {formatBookingTimeRange(booking.startTime, booking.endTime)}
-          </Text>
-        </View>
+        {assignment ? <BookingAssignment assignment={assignment} /> : null}
       </View>
-      {assignment ? <BookingAssignment assignment={assignment} /> : null}
-      <View style={styles.cardFooter}>
-        <Text style={styles.linkText}>View booking</Text>
+      <View style={[styles.cardFooter, wide && styles.cardFooterWide]}>
+        <Text style={styles.linkText}>View Booking Details</Text>
         <View style={styles.chevron}>
           <BookingIcon name="arrow" size={16} />
         </View>
@@ -334,12 +334,14 @@ function BookingBadge({ booking }: { booking: AdminBookingRequest }) {
 
 export function BookingDetailView({
   booking,
+  wide = false,
   assignmentLookups,
   isRescheduling,
   onCancel,
   onReschedule,
 }: {
   booking: AdminBookingRequest;
+  wide?: boolean;
   assignmentLookups: BookingAssignmentLookups;
   isRescheduling: boolean;
   onCancel: () => void;
@@ -352,12 +354,12 @@ export function BookingDetailView({
   const canReschedule =
     booking.status === 'pending' || booking.status === 'confirmed';
   return (
-    <>
-      <View style={styles.detailHero}>
+    <View style={[styles.detailLayout, wide && styles.detailLayoutWide]}>
+      <View style={[styles.detailHero, wide && styles.detailColumn]}>
         <Image
           source={getBookingImageSource(booking)}
           contentFit="cover"
-          style={styles.detailImage}
+          style={[styles.detailImage, wide && styles.detailImageWide]}
         />
         <View style={styles.detailHeading}>
           <BookingBadge booking={booking} />
@@ -365,96 +367,98 @@ export function BookingDetailView({
           <Text style={styles.body}>{booking.serviceName}</Text>
         </View>
       </View>
-      <View style={styles.detailCard}>
-        <Text style={styles.sectionTitle}>Session details</Text>
-        <DetailRow
-          icon="calendar"
-          label="Date"
-          value={formatBookingDate(booking.bookingDate)}
-        />
-        <DetailRow
-          icon="clock"
-          label="Time"
-          value={formatBookingTimeRange(booking.startTime, booking.endTime)}
-        />
-        {booking.shootLocation.trim() ? (
+      <View style={[styles.detailLayout, wide && styles.detailColumn]}>
+        <View style={styles.detailCard}>
+          <Text style={styles.sectionTitle}>Session details</Text>
           <DetailRow
-            icon="pin"
-            label="Location"
-            value={booking.shootLocation}
+            icon="calendar"
+            label="Date"
+            value={formatBookingDate(booking.bookingDate)}
           />
-        ) : null}
-      </View>
-      {assignment ? <BookingAssignment assignment={assignment} /> : null}
-      <View
-        style={[
-          styles.statusPanel,
-          { backgroundColor: status.background, borderColor: status.border },
-        ]}
-      >
-        <View style={styles.statusHeading}>
-          <BookingIcon
-            name={
-              booking.status === 'confirmed' || booking.status === 'completed'
-                ? 'check'
-                : 'info'
-            }
-            color={status.color}
-            size={23}
+          <DetailRow
+            icon="clock"
+            label="Time"
+            value={formatBookingTimeRange(booking.startTime, booking.endTime)}
           />
-          <Text style={[styles.statusTitle, { color: status.color }]}>
-            {info.title}
-          </Text>
+          {booking.shootLocation.trim() ? (
+            <DetailRow
+              icon="pin"
+              label="Location"
+              value={booking.shootLocation}
+            />
+          ) : null}
         </View>
-        <Text style={styles.body}>{info.message}</Text>
-        {booking.status === 'rejected' && booking.rejectionReason ? (
-          <Text style={styles.reason}>{booking.rejectionReason}</Text>
-        ) : null}
+        {assignment ? <BookingAssignment assignment={assignment} /> : null}
+        <View
+          style={[
+            styles.statusPanel,
+            { backgroundColor: status.background, borderColor: status.border },
+          ]}
+        >
+          <View style={styles.statusHeading}>
+            <BookingIcon
+              name={
+                booking.status === 'confirmed' || booking.status === 'completed'
+                  ? 'check'
+                  : 'info'
+              }
+              color={status.color}
+              size={23}
+            />
+            <Text style={[styles.statusTitle, { color: status.color }]}>
+              {info.title}
+            </Text>
+          </View>
+          <Text style={styles.body}>{info.message}</Text>
+          {booking.status === 'rejected' && booking.rejectionReason ? (
+            <Text style={styles.reason}>{booking.rejectionReason}</Text>
+          ) : null}
+        </View>
+        <MessagingEntry role="client" bookingId={booking.id} />
+        {canCancel ? (
+          <Pressable
+            accessibilityRole="button"
+            disabled={isRescheduling}
+            onPress={onCancel}
+            style={({ pressed }) => [
+              styles.secondaryButton,
+              isRescheduling && styles.disabled,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text style={styles.secondaryText}>Cancel Request</Text>
+          </Pressable>
+        ) : canReschedule ? (
+          <Pressable
+            accessibilityRole="button"
+            disabled={isRescheduling}
+            onPress={onReschedule}
+            style={({ pressed }) => [
+              styles.primaryButton,
+              isRescheduling && styles.disabled,
+              pressed && styles.pressed,
+            ]}
+          >
+            <BookingIcon name="calendar" color="#FFFFFF" size={20} />
+            <Text style={styles.buttonText}>
+              {isRescheduling ? 'Opening...' : 'Reschedule'}
+            </Text>
+          </Pressable>
+        ) : (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => router.push('/services')}
+            style={({ pressed }) => [
+              styles.primaryButton,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text style={styles.buttonText}>Explore Services</Text>
+            <BookingIcon name="arrow" color="#FFFFFF" size={20} />
+          </Pressable>
+        )}
       </View>
-      <MessagingEntry role="client" bookingId={booking.id} />
-      {canCancel ? (
-        <Pressable
-          accessibilityRole="button"
-          disabled={isRescheduling}
-          onPress={onCancel}
-          style={({ pressed }) => [
-            styles.secondaryButton,
-            isRescheduling && styles.disabled,
-            pressed && styles.pressed,
-          ]}
-        >
-          <Text style={styles.secondaryText}>Cancel Request</Text>
-        </Pressable>
-      ) : canReschedule ? (
-        <Pressable
-          accessibilityRole="button"
-          disabled={isRescheduling}
-          onPress={onReschedule}
-          style={({ pressed }) => [
-            styles.primaryButton,
-            isRescheduling && styles.disabled,
-            pressed && styles.pressed,
-          ]}
-        >
-          <BookingIcon name="calendar" color="#FFFFFF" size={20} />
-          <Text style={styles.buttonText}>
-            {isRescheduling ? 'Opening...' : 'Reschedule'}
-          </Text>
-        </Pressable>
-      ) : (
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => router.push('/services')}
-          style={({ pressed }) => [
-            styles.primaryButton,
-            pressed && styles.pressed,
-          ]}
-        >
-          <Text style={styles.buttonText}>Explore Services</Text>
-          <BookingIcon name="arrow" color="#FFFFFF" size={20} />
-        </Pressable>
-      )}
-    </>
+    </View>
   );
 }
 

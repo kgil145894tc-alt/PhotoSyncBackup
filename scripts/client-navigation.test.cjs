@@ -122,3 +122,34 @@ test('BottomNav routes client tabs through Expo Router without adding data reads
   tree.props.onNavigate('/book');
   assert.deepEqual(routes, ['/book']);
 });
+
+test('Each client tab shares one floating messages launcher and swaps bottom navigation for the desktop header', () => {
+  let pathname = '/home', width = 1440;
+  const { default: ClientLayout } = load('src/app/(client)/_layout.tsx', {
+    'react/jsx-runtime': { jsx, jsxs: jsx },
+    'expo-router': { Stack: 'Stack', usePathname: () => pathname },
+    'react-native': { View: 'View', Platform: { OS: 'web' }, useWindowDimensions: () => ({ width, fontScale: 1 }) },
+    '@/components/client-page-chrome': { ClientMessagesLauncher: 'ClientMessagesLauncher' },
+    '@/hooks/use-bottom-nav-height': { useBottomNavHeight: () => 85 },
+    '@/components/bottom-nav': { BottomNav: 'BottomNav' },
+    '@/components/client-nav-scroll-provider': { ClientNavScrollProvider: 'Provider' },
+    '@/components/push-notification-bootstrap': { PushNotificationBootstrap: 'Bootstrap' },
+    '@/navigation/tab-navigation': navigation,
+    '@/styles/navigation.styles': styles,
+    '@/components/tab-screen-motion': {},
+    '@/hooks/use-reduced-motion-preference': { useReducedMotionPreference: () => false },
+    '@/navigation/screen-motion': {},
+  });
+  for (const { route } of navigation.CLIENT_TAB_ITEMS) {
+    pathname = route;
+    for (width of [390, 768, 1440]) {
+      const all = nodes(ClientLayout());
+      const launcher = all.filter((node) => node.type === 'ClientMessagesLauncher');
+      assert.equal(launcher.length, 1);
+      assert.equal(launcher[0].props.desktop, width === 1440);
+      assert.equal(all.some((node) => node.type === 'BottomNav'), width !== 1440);
+    }
+  }
+  pathname = '/messages';
+  assert.ok(!nodes(ClientLayout()).some((node) => node.type === 'ClientMessagesLauncher'));
+});

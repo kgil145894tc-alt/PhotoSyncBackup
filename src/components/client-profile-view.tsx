@@ -100,6 +100,7 @@ export function ProfileLoadNotice({ error, isRefreshing, onRetry }: {
 
 export function ProfileOverview({
   profile,
+  wide = false,
   isLoading,
   onEdit,
   onBookings,
@@ -107,52 +108,57 @@ export function ProfileOverview({
   onLogout,
 }: {
   profile: UserProfile | null;
+  wide?: boolean;
   isLoading: boolean;
   onEdit: () => void;
   onBookings: () => void;
   onServices: () => void;
   onLogout: () => void;
 }) {
+  const initials = profile?.fullName?.trim().split(/\s+/).slice(0, 2)
+    .map((part) => part.charAt(0)).join('').toUpperCase();
+
   return (
     <>
-      <View style={styles.identityCard}>
-        <ProfileAvatar
-          source={profile?.avatarUrl ? { uri: profile.avatarUrl } : null}
-        />
-        <View style={styles.roleBadge}>
-          <Text style={styles.roleText}>PhotoSync Client</Text>
-        </View>
-        {isLoading ? (
-          <View accessibilityLabel="Loading profile" style={styles.skeleton} />
-        ) : (
-          <Text style={styles.name}>
-            {profile?.fullName || (profile ? 'PhotoSync Client' : 'Profile unavailable')}
+      <View style={[styles.overviewRow, wide && styles.overviewRowWide]}>
+        <View style={[styles.identityCard, wide && styles.identityWide]}>
+          <ProfileAvatar
+            source={profile?.avatarUrl ? { uri: profile.avatarUrl } : null}
+            initials={initials}
+          />
+          <View style={styles.roleBadge}>
+            <Text style={styles.roleText}>PhotoSync Client</Text>
+          </View>
+          {isLoading ? (
+            <View accessibilityLabel="Loading profile" style={styles.skeleton} />
+          ) : (
+            <Text style={styles.name}>
+              {profile?.fullName || (profile ? 'PhotoSync Client' : 'Profile unavailable')}
+            </Text>
+          )}
+          <Text style={styles.email}>
+            {profile?.email ||
+              (isLoading
+                ? 'Your account details are on their way.'
+                : profile ? 'No email available' : 'Your account details could not be loaded.')}
           </Text>
-        )}
-        <Text style={styles.email}>
-          {profile?.email ||
-            (isLoading
-              ? 'Your account details are on their way.'
-              : profile ? 'No email available' : 'Your account details could not be loaded.')}
-        </Text>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Edit profile"
-          disabled={!profile}
-          onPress={onEdit}
-          style={({ pressed }) => [
-            styles.editButton,
-            !profile && styles.disabled,
-            pressed && styles.pressed,
-          ]}
-        >
-          <ProfileIcon name="edit" color="#FFFFFF" size={18} />
-          <Text style={styles.buttonText}>Edit Profile</Text>
-        </Pressable>
-      </View>
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Account details</Text>
-        <View style={styles.card}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Edit profile"
+            disabled={!profile}
+            onPress={onEdit}
+            style={({ pressed }) => [
+              styles.editButton,
+              !profile && styles.disabled,
+              pressed && styles.pressed,
+            ]}
+          >
+            <ProfileIcon name="edit" color="#FFFFFF" size={18} />
+            <Text style={styles.buttonText}>Edit Profile</Text>
+          </Pressable>
+        </View>
+        <View style={[styles.card, styles.accountCard, wide && styles.accountWide]}>
+          <Text accessibilityRole="header" style={styles.accountTitle}>Account details</Text>
           <AccountRow
             icon="user"
             label="Username"
@@ -176,55 +182,59 @@ export function ProfileOverview({
           />
         </View>
       </View>
-      <View style={styles.card}>
+      <View style={[styles.overviewRow, wide && styles.overviewRowWide]}>
+        <View style={[styles.shortcuts, wide && styles.identityWide]}>
+          <View style={styles.card}>
+            <Pressable
+              accessibilityRole="button"
+              onPress={onBookings}
+              style={({ pressed }) => [styles.menuRow, pressed && styles.pressed]}
+            >
+              <View style={styles.iconTile}>
+                <ProfileIcon name="calendar" size={20} />
+              </View>
+              <View style={styles.copy}>
+                <Text style={styles.menuTitle}>My Bookings</Text>
+                <Text style={styles.helper}>Your sessions and studio updates</Text>
+              </View>
+              <ProfileIcon name="arrow" size={18} />
+            </Pressable>
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Log out"
+            onPress={onLogout}
+            style={({ pressed }) => [
+              styles.logoutButton,
+              pressed && styles.pressed,
+            ]}
+          >
+            <ProfileIcon name="logout" color="#963E37" size={20} />
+            <Text style={styles.logoutText}>Log out</Text>
+          </Pressable>
+        </View>
         <Pressable
           accessibilityRole="button"
-          onPress={onBookings}
-          style={({ pressed }) => [styles.menuRow, pressed && styles.pressed]}
+          accessibilityLabel="Explore photography services"
+          onPress={onServices}
+          style={({ pressed }) => [styles.featureCard, wide && styles.accountWide, pressed && styles.pressed]}
         >
-          <View style={styles.iconTile}>
-            <ProfileIcon name="calendar" size={20} />
+          <Image
+            contentFit="cover"
+            source={require('@/assets/images/about/about-studio-visit.png')}
+            style={styles.featureImage}
+          />
+          <View style={styles.featureOverlay} />
+          <View style={[styles.featureCopy, wide && styles.featureCopyWide]}>
+            <Text style={styles.featureEyebrow}>MAKE MORE MEMORIES</Text>
+            <Text style={styles.featureTitle}>Ready for your next story?</Text>
+            <View style={styles.featureLink}>
+              <Text style={styles.featureLinkText}>Explore our services</Text>
+              <ProfileIcon name="arrow" color="#FFFFFF" size={18} />
+            </View>
           </View>
-          <View style={styles.copy}>
-            <Text style={styles.menuTitle}>My Bookings</Text>
-            <Text style={styles.helper}>Your sessions and studio updates</Text>
-          </View>
-          <ProfileIcon name="arrow" size={18} />
         </Pressable>
       </View>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Explore photography services"
-        onPress={onServices}
-        style={({ pressed }) => [styles.featureCard, pressed && styles.pressed]}
-      >
-        <Image
-          contentFit="cover"
-          source={require('@/assets/images/about/about-studio-visit.png')}
-          style={styles.featureImage}
-        />
-        <View style={styles.featureOverlay} />
-        <View style={styles.featureCopy}>
-          <Text style={styles.featureEyebrow}>MAKE MORE MEMORIES</Text>
-          <Text style={styles.featureTitle}>Ready for your next story?</Text>
-          <View style={styles.featureLink}>
-            <Text style={styles.featureLinkText}>Explore our services</Text>
-            <ProfileIcon name="arrow" color="#FFFFFF" size={18} />
-          </View>
-        </View>
-      </Pressable>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Log out"
-        onPress={onLogout}
-        style={({ pressed }) => [
-          styles.logoutButton,
-          pressed && styles.pressed,
-        ]}
-      >
-        <ProfileIcon name="logout" color="#963E37" size={20} />
-        <Text style={styles.logoutText}>Log out</Text>
-      </Pressable>
     </>
   );
 }
@@ -524,11 +534,13 @@ function ProfileField({
   );
 }
 
-function ProfileAvatar({ source }: { source: ImageSource | null }) {
+function ProfileAvatar({ source, initials }: { source: ImageSource | null; initials?: string }) {
   return (
     <View style={styles.avatar}>
       {source ? (
         <Image source={source} contentFit="cover" style={styles.avatarImage} />
+      ) : initials ? (
+        <Text style={styles.avatarInitials}>{initials}</Text>
       ) : (
         <ProfileIcon name="user" size={44} color="#6383A4" />
       )}

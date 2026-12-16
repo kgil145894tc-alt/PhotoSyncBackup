@@ -5,11 +5,11 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 
 import { useMessagingCapability, useMessagingUnreadCount } from '@/hooks/use-messaging';
-import { CLIENT_TAB_ITEMS } from '@/navigation/tab-navigation';
+import { CLIENT_TAB_ITEMS, type ClientTabRoute } from '@/navigation/tab-navigation';
 import { homeStyles as styles } from '@/styles/home.styles';
 
 export function ClientPageHeader({ active, desktop, unreadNotificationCount }: {
-  active: '/home' | '/services' | '/about';
+  active: ClientTabRoute;
   desktop: boolean;
   unreadNotificationCount: number | null;
 }) {
@@ -67,7 +67,7 @@ export function ClientMessagesLauncher({ desktop, navHeight }: { desktop: boolea
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={unreadMessages ? `Open messages, ${unreadMessages} unread` : 'Open messages'}
       onPress={() => router.push('/messages')}
-      style={({ pressed }) => [styles.messagesButton, { bottom: insets.bottom + (desktop ? 28 : navHeight + 16),
+      style={({ pressed }) => [styles.messagesButton, { zIndex: 5, bottom: insets.bottom + (desktop ? 28 : navHeight + 16),
         right: insets.right + 20 }, desktop && styles.messagesButtonWide, pressed && styles.pressed]}>
       <Svg width={30} height={30} viewBox="0 0 24 24" accessible={false}>
         <Path fill="#FFFFFF" d="M12 3C6.5 3 2 6.6 2 11c0 2.4 1.4 4.5 3.5 6l-.8 4 4.5-2.3c.9.2 1.8.3 2.8.3 5.5 0 10-3.6 10-8s-4.5-8-10-8Z" />

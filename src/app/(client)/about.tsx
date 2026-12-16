@@ -5,7 +5,7 @@ import { Linking, Platform, Pressable, ScrollView, Text, View, useWindowDimensio
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 
-import { ClientMessagesLauncher, ClientPageHeader } from '@/components/client-page-chrome';
+import { ClientPageHeader } from '@/components/client-page-chrome';
 import { useBottomNavHeight } from '@/hooks/use-bottom-nav-height';
 import { useClientNavScroll } from '@/hooks/use-client-nav-scroll';
 import { useClientStudioSettings } from '@/hooks/use-client-studio-settings';
@@ -194,7 +194,6 @@ export default function AboutScreen() {
           </View>
         </ImageBackground>
       </ScrollView>
-      <ClientMessagesLauncher desktop={desktop} navHeight={navHeight} />
     </View>
   );
 }

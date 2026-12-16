@@ -5,20 +5,10 @@ import { clientUi } from '@/styles/client-ui.styles';
 const { ink, muted, warmAccent } = clientUi.colors;
 
 export const clientBookingsStyles = StyleSheet.create({
-  intro: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-    paddingVertical: 4,
-  },
-  introIcon: {
-    width: 52,
-    height: 52,
-    borderRadius: 18,
-    backgroundColor: '#E1EBF4',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  listContent: { flexGrow: 1 },
+  listRow: { paddingTop: 14 },
+  toolbar: { gap: 10 },
+  toolbarWide: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 20 },
   copy: { flex: 1, minWidth: 0, gap: 5 },
   heading: {
     color: ink,
@@ -27,8 +17,10 @@ export const clientBookingsStyles = StyleSheet.create({
     lineHeight: 32,
   },
   subtitle: { color: muted, fontFamily: 'Inter', fontSize: 13, lineHeight: 20 },
-  filters: { gap: 8, paddingVertical: 4 },
+  filters: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  filtersWide: { flexShrink: 1 },
   filter: {
+    maxWidth: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
@@ -42,6 +34,7 @@ export const clientBookingsStyles = StyleSheet.create({
   },
   activeFilter: { backgroundColor: ink, borderColor: ink },
   filterText: {
+    flexShrink: 1,
     color: muted,
     fontFamily: 'InterMedium',
     fontSize: 13,
@@ -69,11 +62,12 @@ export const clientBookingsStyles = StyleSheet.create({
   },
   sectionTitle: {
     color: ink,
-    fontFamily: 'InterSemiBold',
-    fontSize: 16,
-    lineHeight: 24,
+    fontFamily: 'Jomolhari',
+    fontSize: 24,
+    lineHeight: 32,
   },
   newBooking: {
+    alignSelf: 'flex-start',
     maxWidth: '100%',
     flexDirection: 'row',
     alignItems: 'center',
@@ -81,9 +75,10 @@ export const clientBookingsStyles = StyleSheet.create({
     minHeight: 44,
     paddingHorizontal: 12,
     paddingVertical: 8,
-    backgroundColor: '#E0EAF5',
+    backgroundColor: ink,
     borderRadius: 14,
   },
+  newBookingText: { color: '#FFFFFF', fontFamily: 'InterSemiBold', fontSize: 14, lineHeight: 21 },
   linkText: {
     flexShrink: 1,
     color: ink,
@@ -105,6 +100,10 @@ export const clientBookingsStyles = StyleSheet.create({
     shadowRadius: 10,
     elevation: 2,
   },
+  cardWide: { flexDirection: 'row', alignItems: 'center', padding: 12, gap: 20 },
+  cardTopWide: { flex: 1.1, minWidth: 0, alignItems: 'center' },
+  cardInfo: { gap: 8 },
+  cardInfoWide: { flex: 1, minWidth: 0 },
   cardTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 14 },
   thumbnail: {
     width: '28%',
@@ -113,11 +112,12 @@ export const clientBookingsStyles = StyleSheet.create({
     borderRadius: 12,
     backgroundColor: '#EBE5E0',
   },
+  thumbnailWide: { width: '35%', maxWidth: 150, aspectRatio: 1.2 },
   packageTitle: {
     color: ink,
-    fontFamily: 'InterSemiBold',
-    fontSize: 17,
-    lineHeight: 25,
+    fontFamily: 'Jomolhari',
+    fontSize: 20,
+    lineHeight: 28,
   },
   badge: {
     alignSelf: 'flex-start',
@@ -171,9 +171,10 @@ export const clientBookingsStyles = StyleSheet.create({
   cardFooter: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    justifyContent: 'flex-start',
     gap: 12,
   },
+  cardFooterWide: { maxWidth: '24%', justifyContent: 'flex-end', paddingRight: 6 },
   chevron: {
     backgroundColor: '#EDF2F7',
     borderRadius: 16,
@@ -189,6 +190,9 @@ export const clientBookingsStyles = StyleSheet.create({
     borderRadius: 24,
     overflow: 'hidden',
   },
+  emptyCardWide: { flexDirection: 'row', alignItems: 'stretch' },
+  emptyArtWide: { width: '42%', justifyContent: 'center' },
+  emptyCopyWide: { flex: 1, padding: 36, alignItems: 'flex-start' },
   emptyArt: { backgroundColor: '#F2E7DC', padding: 20, alignItems: 'center' },
   collage: { width: '100%', maxWidth: 320, aspectRatio: 1.65 },
   emptyCopy: { padding: 24, gap: 14 },
@@ -263,6 +267,9 @@ export const clientBookingsStyles = StyleSheet.create({
     borderRadius: 12,
     backgroundColor: '#EBEFF4',
   },
+  detailLayout: { gap: 16 },
+  detailLayoutWide: { flexDirection: 'row', alignItems: 'flex-start', gap: 22 },
+  detailColumn: { flex: 1, minWidth: 0 },
   detailHero: {
     backgroundColor: '#FFFFFF',
     borderRadius: 22,
@@ -271,6 +278,7 @@ export const clientBookingsStyles = StyleSheet.create({
     borderColor: '#E0E4EA',
   },
   detailImage: { width: '100%', aspectRatio: 1.65, maxHeight: 300 },
+  detailImageWide: { maxHeight: 400 },
   detailHeading: {
     padding: 20,
     gap: 10,

@@ -46,7 +46,6 @@ function screenHarness(overrides = {}, params = {}, mounted = { current: true })
       router: { push: (url) => navigation.push(url), setParams: (value) => { navigation.push(value); Object.assign(params, value); } } },
     'react-native': Object.fromEntries(['Modal', 'Pressable', 'ScrollView', 'Text', 'View', 'RefreshControl'].map((name) => [name, name])),
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }, 'react-native-svg': {},
-    '@/hooks/use-bottom-nav-height': { useBottomNavHeight: () => 70 },
     '@/hooks/use-client-nav-scroll': { useClientNavScroll: () => ({}) },
     '@/hooks/use-mounted-ref': { useMountedRef: () => mounted },
     '@/hooks/use-paged-client-bookings': { usePagedClientBookings: () => state },
@@ -56,7 +55,8 @@ function screenHarness(overrides = {}, params = {}, mounted = { current: true })
     '@/services/client-bookings': { getClientReschedulePackage: (...args) => services.reschedule(...args) },
     '@/styles/booking-empty.styles': { bookingEmptyStyles: {} },
     '@/styles/client-bookings.styles': { clientBookingsStyles: {} },
-    '@/components/mobile-page': { MobilePage: 'MobilePage' },
+    '@/components/client-account-page': { ClientAccountPage: 'ClientAccountPage', ClientAccountScroll: 'ClientAccountScroll',
+      ClientAccountBanner: 'ClientAccountBanner', useClientAccountLayout: () => ({ wide: true, desktop: true, bottomPadding: 120 }) },
     '@/components/client-bookings-view': { BookingCollection: 'Collection', BookingDetailView: 'Detail' },
   });
   const render = () => {
@@ -88,7 +88,8 @@ test('My Bookings preserves visible cards and filter state during refresh/error,
   assert.equal(collection.props.isRefreshing, true); collection.props.onRefresh();
   assert.equal(pulls, 1);
   assert.equal(collection.props.error, 'Showing previously loaded data.');
-  assert.equal(screen.node('MobilePage').props.scrollable, false);
+  assert.equal(screen.node('ClientAccountScroll'), undefined);
+  assert.equal(collection.props.banner.props.title, 'My Bookings');
 });
 
 test('My Bookings and the detail view show the latest photographer while retaining booking status', () => {
@@ -138,7 +139,7 @@ test('List cards and booking detail render saved assignments and hide them on pe
   const render = (item, assignmentLookups = lookups) => {
     const props = { booking: item, assignmentLookups };
     const collection = BookingCollection({ bookings: [item], assignmentLookups, activeFilter: 'all' });
-    const card = collection.props.renderItem({ item });
+    const card = collection.props.renderItem({ item }).props.children;
     return [nodes(card.type(card.props)), nodes(BookingDetailView(props))];
   };
   const hasText = (view, value) => view.some((node) => node.type === 'Text' && node.props.children === value);

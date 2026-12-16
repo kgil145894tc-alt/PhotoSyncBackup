@@ -175,3 +175,19 @@ export const responsiveStyles = StyleSheet.create({
   center: { alignItems: 'center', gap: 20 },
   centeredText: { textAlign: 'center' },
 });
+
+export const clientAccountContent = {
+  width: '100%',
+  alignSelf: 'center',
+  paddingHorizontal: 16,
+  paddingTop: 24,
+  gap: 16,
+} as const;
+
+export const clientAccountContentWide = {
+  width: '80%',
+  maxWidth: 1500,
+  paddingHorizontal: 0,
+  paddingTop: 40,
+  gap: 22,
+} as const;

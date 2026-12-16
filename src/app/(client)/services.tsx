@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 
 import { ClientCatalogNotice } from '@/components/client-catalog-notice';
-import { ClientMessagesLauncher, ClientPageHeader } from '@/components/client-page-chrome';
+import { ClientPageHeader } from '@/components/client-page-chrome';
 import { useBottomNavHeight } from '@/hooks/use-bottom-nav-height';
 import { useClientNavScroll } from '@/hooks/use-client-nav-scroll';
 import { useClientServiceCatalog } from '@/hooks/use-client-service-catalog';
@@ -130,7 +130,6 @@ export default function ServicesScreen() {
           </View>
         }
       />
-      <ClientMessagesLauncher desktop={desktop} navHeight={navHeight} />
     </View>
   );
 }
