@@ -16,7 +16,10 @@ import { useAdminCalendarDay } from '@/hooks/use-admin-calendar';
 import { useStudioCalendarClock } from '@/hooks/use-studio-calendar-clock';
 import { getCalendarDayValidationError, getCalendarSlotValidationError, getStudioDateTime, isValidCalendarDate } from '@/services/calendar-date-guards';
 import {
+  addMonthsToMonthPrefix,
+  buildCalendarGridDays,
   deleteCalendarSlot,
+  formatCalendarMonthLabel,
   markCalendarDayUnavailable,
   reopenCalendarDay,
   saveCalendarSlot,
@@ -43,6 +46,7 @@ export default function PhotographerCalendarSlotsScreen() {
   const selectedDate = normalizeDateParam(date);
   const now = useStudioCalendarClock();
   const dayError = getCalendarDayValidationError(selectedDate, now);
+  const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
   const [editingSlot, setEditingSlot] = useState<CalendarTimeSlot | null>(null);
   const [endTimeInput, setEndTimeInput] = useState('');
   const [draftStatus, setDraftStatus] = useState<{ date: string; status: 'available' | 'unavailable' }>();
@@ -317,10 +321,13 @@ export default function PhotographerCalendarSlotsScreen() {
                 onPress={() => router.setParams({ date: shiftScheduleDate(selectedDate, -1) })}>
                 <BackIcon />
               </Pressable>
-              <View style={styles.selectedDate}>
+              <Pressable accessibilityRole="button" accessibilityLabel="Choose date"
+                accessibilityHint={formatFigmaDate(selectedDate)} accessibilityState={{ expanded: isDatePickerOpen }}
+                onPress={() => setIsDatePickerOpen(true)}
+                style={({ pressed }) => [styles.selectedDate, styles.datePickerTrigger, pressed && styles.pressed]}>
                 <CalendarIcon />
                 <Text style={styles.dateText}>{formatFigmaDate(selectedDate)}</Text>
-              </View>
+              </Pressable>
               <Pressable accessibilityRole="button" accessibilityLabel="Next date" style={styles.iconButton}
                 onPress={() => router.setParams({ date: shiftScheduleDate(selectedDate, 1) })}>
                 <View style={styles.nextArrow}><BackIcon /></View>
@@ -401,6 +408,11 @@ export default function PhotographerCalendarSlotsScreen() {
           </Pressable>
         </View>}
       </ScrollView>
+      {!managing && isDatePickerOpen && <ScheduleDatePicker selectedDate={selectedDate} today={getStudioDateTime(now).date}
+        onClose={() => setIsDatePickerOpen(false)} onSelect={(nextDate) => {
+          setIsDatePickerOpen(false);
+          if (nextDate !== selectedDate) router.setParams({ date: nextDate });
+        }} />}
       {managing && <Modal animationType="fade" transparent visible={dialogOpen} onRequestClose={() => {
         if (isSavingSlot || isDeletingSlot) return;
         if (timeSlotNotice) setTimeSlotNotice(null);
@@ -531,6 +543,92 @@ export default function PhotographerCalendarSlotsScreen() {
         </KeyboardAvoidingView>
       </Modal>}
     </DashboardNavigation>
+  );
+}
+
+const datePickerWeekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+function ScheduleDatePicker({ selectedDate, today, onClose, onSelect }: {
+  selectedDate: string;
+  today: string;
+  onClose: () => void;
+  onSelect: (date: string) => void;
+}) {
+  const [month, setMonth] = useState(selectedDate.slice(0, 7));
+  const [isChoosingMonth, setIsChoosingMonth] = useState(false);
+  const year = month.slice(0, 4);
+  const interval = isChoosingMonth ? 'year' : 'month';
+
+  function moveMonth(direction: -1 | 1) {
+    setMonth((current) => addMonthsToMonthPrefix(current, direction * (isChoosingMonth ? 12 : 1)));
+  }
+
+  return (
+    <Modal animationType="fade" transparent visible onRequestClose={onClose}>
+      <View style={styles.datePickerBackdrop}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Dismiss date picker"
+          onPress={onClose} style={styles.datePickerDismiss} />
+        <View accessibilityViewIsModal style={styles.datePickerPanel}>
+          <ScrollView style={styles.datePickerScroll} contentContainerStyle={styles.datePickerContent}>
+            <View style={styles.datePickerTitleRow}>
+              <Text accessibilityRole="header" style={styles.sectionTitle}>Choose a date</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel="Close date picker" onPress={onClose} style={styles.iconButton}>
+                <CloseIcon />
+              </Pressable>
+            </View>
+            <View style={styles.datePickerTitleRow}>
+              <Pressable accessibilityRole="button" accessibilityLabel={'Previous ' + interval} onPress={() => moveMonth(-1)} style={styles.iconButton}>
+                <BackIcon />
+              </Pressable>
+              <Pressable accessibilityRole="button" accessibilityState={{ expanded: isChoosingMonth }}
+                accessibilityLabel={isChoosingMonth ? 'Show days in ' + formatCalendarMonthLabel(month) : 'Choose month, ' + formatCalendarMonthLabel(month)}
+                onPress={() => setIsChoosingMonth((value) => !value)} style={styles.datePickerMonthHeading}>
+                <Text style={styles.linkText}>{isChoosingMonth ? year : formatCalendarMonthLabel(month)}</Text>
+              </Pressable>
+              <Pressable accessibilityRole="button" accessibilityLabel={'Next ' + interval} onPress={() => moveMonth(1)} style={styles.iconButton}>
+                <View style={styles.nextArrow}><BackIcon /></View>
+              </Pressable>
+            </View>
+            {isChoosingMonth ? (
+              <View style={styles.datePickerGrid}>
+                {Array.from({ length: 12 }, (_, index) => {
+                  const option = year + '-' + String(index + 1).padStart(2, '0');
+                  const isSelected = month === option;
+                  return (
+                    <Pressable key={option} accessibilityRole="button" accessibilityLabel={formatCalendarMonthLabel(option)}
+                      accessibilityState={{ selected: isSelected }} onPress={() => { setMonth(option); setIsChoosingMonth(false); }}
+                      style={[styles.datePickerMonthCell, isSelected && styles.datePickerSelected]}>
+                      <Text style={[styles.datePickerDayText, isSelected && styles.datePickerSelectedText]}>
+                        {formatCalendarMonthLabel(option, 'short')}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ) : (
+              <View style={styles.datePickerGrid}>
+                {datePickerWeekdays.map((day) => (
+                  <Text key={day} style={[styles.datePickerDayCell, styles.datePickerWeekday]}>{day}</Text>
+                ))}
+                {buildCalendarGridDays(month, false).map((day) => {
+                  if (!day.isCurrentMonth) return <View key={day.date} style={styles.datePickerDayCell} />;
+                  const isSelected = day.date === selectedDate;
+                  const isToday = day.date === today;
+                  return (
+                    <Pressable key={day.date} accessibilityRole="button"
+                      accessibilityLabel={formatFigmaDate(day.date) + (isToday ? ', today' : '')}
+                      accessibilityState={{ selected: isSelected }} onPress={() => onSelect(day.date)}
+                      style={[styles.datePickerDayCell, isToday && styles.datePickerToday, isSelected && styles.datePickerSelected]}>
+                      <Text style={[styles.datePickerDayText, isSelected && styles.datePickerSelectedText]}>{day.day}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            )}
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
   );
 }
 

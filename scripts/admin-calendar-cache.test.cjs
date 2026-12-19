@@ -283,6 +283,7 @@ function screenHarness(file, snapshot, dataByMonth = {}, width = 375, routeParam
   const jsx = (type, props) => ({ type, props });
   const selection = [];
   const observedMonths = [];
+  const observedDates = [];
   const pushedRoutes = [];
   const dismissedRoutes = [];
   let stateIndex = 0;
@@ -317,7 +318,7 @@ function screenHarness(file, snapshot, dataByMonth = {}, width = 375, routeParam
     '@/features/photographer/calendar-schedule': loadModule('src/features/photographer/calendar-schedule.ts'),
     '@/hooks/use-admin-calendar': {
       useAdminCalendarMonth: (month) => { observedMonths.push(month); return { ...snapshot, items: dataByMonth[month] ?? snapshot.items }; },
-      useAdminCalendarDay: () => snapshot,
+      useAdminCalendarDay: (date) => { observedDates.push(date); return snapshot; },
     },
     '@/services/calendar': { ...services, ...calendarMutations, getCurrentDateString: () => '2026-10-31',
       getCalendarDaySummaries: () => { throw new Error('Screen must not fetch directly'); } },
@@ -341,13 +342,13 @@ function screenHarness(file, snapshot, dataByMonth = {}, width = 375, routeParam
       if (Array.isArray(node)) return node.forEach(visit);
       if (node.type === 'Modal' && !node.props.visible) return;
       nodes.push(node);
-      if (['TableCell', 'ScheduleMetric', 'AvailabilityOption'].includes(node.type?.name)) visit(node.type(node.props));
+      if (['TableCell', 'ScheduleMetric', 'AvailabilityOption', 'ScheduleDatePicker'].includes(node.type?.name)) visit(node.type(node.props));
       visit(node.props?.children);
     }
     visit(Screen());
     return nodes;
   }
-  return { render, observedMonths, pushedRoutes, dismissedRoutes, selection };
+  return { render, observedMonths, observedDates, pushedRoutes, dismissedRoutes, selection };
 }
 const visibleText = (nodes) => nodes.filter((node) => node.type === 'Text').map((node) => node.props.children).join(' ');
 const readyScreen = { items: [], error: null, isLoading: false, isRefreshing: false, refresh: async () => {}, reconcile: async () => {} };
@@ -484,4 +485,34 @@ test('Schedule metrics count overlapping clock time once and leave parallel avai
   assert.equal(getScheduleMinutes(slots, false).available, 495);
   assert.equal(getScheduleMinutes(slots, true).available, 0);
   assert.equal(formatScheduleDuration(75), '1 hour 15 minutes');
+});
+
+
+test('The Time Slots date picker jumps across months and years before loading the selected day', () => {
+  const params = { date: '2099-12-19' };
+  const harness = screenHarness('src/app/photographer/calendar-slots.tsx', readyScreen, {}, 1440, params);
+  const button = (label) => harness.render().find(node => node.props?.accessibilityLabel === label);
+  button('Choose date').props.onPress();
+  assert.equal(button('December 19, 2099').props.accessibilityState.selected, true);
+  button('Next month').props.onPress();
+  button('Choose month, January 2100').props.onPress();
+  button('Next year').props.onPress();
+  button('February 2101').props.onPress();
+  assert.equal(params.date, '2099-12-19');
+  button('February 28, 2101').props.onPress();
+  assert.equal(params.date, '2101-02-28');
+  assert.equal(button('Close date picker'), undefined);
+  assert.equal(harness.observedDates.at(-1), '2101-02-28');
+  assert.match(visibleText(harness.render()), /February 28, 2101/);
+});
+
+test('Closing the Time Slots date picker leaves the selected schedule in place', () => {
+  const params = { date: '2026-12-19' };
+  const harness = screenHarness('src/app/photographer/calendar-slots.tsx', readyScreen, {}, 375, params);
+  const button = (label) => harness.render().find(node => node.props?.accessibilityLabel === label);
+  button('Choose date').props.onPress();
+  button('Previous month').props.onPress();
+  button('Close date picker').props.onPress();
+  assert.equal(params.date, '2026-12-19');
+  assert.equal(button('Close date picker'), undefined);
 });
