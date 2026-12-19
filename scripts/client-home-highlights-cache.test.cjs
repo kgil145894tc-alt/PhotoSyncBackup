@@ -481,6 +481,7 @@ function homeHarness(cache, { width = 400, platform = 'web', fontScale = 1, mess
     '@/hooks/use-client-home-highlights': { useClientHomeHighlights: hook.render },
     '@/hooks/use-notification-unread-count': { useNotificationUnreadCount: () => ({ unreadCount: 2,
       error: 'Offline count', isRefreshing: false, refresh: async () => { notificationRetries++; } }) },
+    '@/features/messaging/client-messaging-modal': { useOpenClientMessages: () => () => navigation.push('messages modal') },
     '@/hooks/use-messaging': { useMessagingCapability: () => ({ enabled: messaging, role: 'client' }),
       useMessagingUnreadCount: () => 3 },
     '@/navigation/tab-navigation': homeTabs,
@@ -511,7 +512,7 @@ test('Desktop Home exposes existing client routes and the messaging launcher res
   const launcher = desktop.renderLauncher();
   assert.equal(launcher.props.accessibilityLabel, 'Open messages, 3 unread');
   launcher.props.onPress();
-  assert.deepEqual(desktop.navigation, ['/messages']);
+  assert.deepEqual(desktop.navigation, ['messages modal']);
   const small = homeHarness(cache, { width: 390 });
   assert.ok(!small.render().some((node) => node.type === 'Link'));
   assert.equal(small.renderLauncher(), null);

@@ -1,3 +1,1 @@
-import { MessagingInboxScreen } from '@/features/messaging/messaging-screen';
-
-export default function ClientMessagesScreen() { return <MessagingInboxScreen role="client" />; }
+export { ClientMessageLink as default } from '@/features/messaging/client-messaging-modal';

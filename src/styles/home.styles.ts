@@ -81,8 +81,7 @@ export const homeStyles = StyleSheet.create({
   retryText: { color: '#205E8C', fontFamily: 'InterSemiBold', fontSize: 15 },
   pressed: { opacity: 0.78 },
   messagesButton: {
-    position: 'absolute', width: 54, height: 54, borderRadius: 50, backgroundColor: '#355579',
+    position: 'absolute', borderRadius: 50, backgroundColor: '#355579',
     alignItems: 'center', justifyContent: 'center', elevation: 3,
   },
-  messagesButtonWide: { width: 72, height: 72 },
 });

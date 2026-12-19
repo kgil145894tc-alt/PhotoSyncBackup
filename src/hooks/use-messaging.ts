@@ -4,6 +4,8 @@ import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { EMPTY_MESSAGING_THREAD } from '@/services/messaging/coordinator';
 import { messagingCoordinator as store, startMessaging } from '@/services/messaging/runtime';
 
+export function openClientMessagingConversation(bookingId?: string) { return store.openClientConversation(bookingId); }
+
 export function refreshMessagingCapability() { void store.refreshCapability(); }
 
 export function useMessagingCapability() {

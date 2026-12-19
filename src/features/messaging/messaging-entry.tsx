@@ -3,18 +3,18 @@ import { Pressable, Text, View } from 'react-native';
 
 import { useMessagingCapability, useMessagingUnreadCount } from '@/hooks/use-messaging';
 import { type UserRole } from '@/types/auth';
+import { useOpenClientMessages } from './client-messaging-modal';
 import { messagingStyles as styles } from './messaging.styles';
 
 /** Capability only: mounting this on an existing page must not open message storage. */
 export function MessagingEntry({ role, bookingId }: { role: UserRole; bookingId?: string }) {
   const capability = useMessagingCapability();
+  const openMessages = useOpenClientMessages();
   const unreadCount = useMessagingUnreadCount();
   if (capability.loading || !capability.enabled || capability.error || capability.role !== role) return null;
 
   return <Pressable accessibilityRole="button" accessibilityLabel={bookingId ? 'Message studio about this booking' : `Messages${unreadCount > 0 ? `, ${unreadCount} unread` : ''}`}
-    onPress={() => router.push(role === 'admin' ? '/photographer/messages' : {
-      pathname: '/messages', params: bookingId ? { bookingId } : {},
-    })}
+    onPress={() => role === 'admin' ? router.push('/photographer/messages') : openMessages({ bookingId })}
     style={({ pressed }) => [styles.entry, pressed && styles.pressed]}>
     <View style={styles.row}>
       <View style={styles.copy}>

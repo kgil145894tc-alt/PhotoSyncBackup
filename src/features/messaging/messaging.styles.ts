@@ -65,3 +65,45 @@ export const adminThreadStyles = StyleSheet.create({
   input: { borderRadius: 22, backgroundColor: '#EBEFF5', minHeight: 44, paddingVertical: 9 },
   send: { backgroundColor: '#0F6FE4', minWidth: 48, minHeight: 44, borderRadius: 10, padding: 9 },
 });
+
+export const clientThreadStyles = StyleSheet.create({
+  screen: { flex: 1, alignItems: 'flex-end', justifyContent: 'flex-end', backgroundColor: 'rgba(8, 21, 38, 0.58)' },
+  panel: {
+    width: '100%', maxWidth: 432, height: 540, maxHeight: '100%', minHeight: 0, flexShrink: 1,
+    borderRadius: 22, overflow: 'hidden', backgroundColor: '#FFFFFF',
+  },
+  panelWide: {
+    borderRadius: 40,
+    boxShadow: '0px 14px 48px rgba(19, 41, 68, 0.16)',
+  },
+  header: {
+    flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, paddingVertical: 12,
+    backgroundColor: '#132944',
+  },
+  headerWide: { paddingHorizontal: 30, paddingVertical: 22, gap: 24 },
+  avatar: {
+    width: 56, height: 56, borderRadius: 28, borderWidth: 1, borderColor: '#A8BFD9',
+    alignItems: 'center', justifyContent: 'center', backgroundColor: '#132944',
+  },
+  avatarSmall: { width: 34, height: 34, borderRadius: 17, borderWidth: 0 },
+  avatarImage: { width: '78%', height: '78%' },
+  title: { color: '#FFFFFF', fontFamily: 'InterMedium', fontSize: 21, lineHeight: 28 },
+  subtitle: { color: '#EDF3FA', fontFamily: 'InterSemiBold', fontSize: 13, lineHeight: 20 },
+  body: { flex: 1, minHeight: 0, backgroundColor: '#FFFFFF' },
+  tools: { flexDirection: 'row', alignItems: 'center', paddingLeft: 16, paddingRight: 4, gap: 8 },
+  history: { flexGrow: 1, justifyContent: 'flex-end', paddingHorizontal: 16, paddingVertical: 12 },
+  day: { flexDirection: 'row', alignItems: 'center', gap: 12, marginHorizontal: '10%', marginBottom: 15, marginTop: 8 },
+  rule: { flex: 1, height: 1, backgroundColor: '#D8DEE7' },
+  dayLabel: {
+    color: '#172F50', backgroundColor: '#EBEFF5', borderRadius: 20, overflow: 'hidden',
+    paddingHorizontal: 16, paddingVertical: 5, fontFamily: 'InterMedium', fontSize: 13, textAlign: 'center',
+  },
+  bubbleRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, maxWidth: '94%' },
+  bubble: { maxWidth: 330, flexShrink: 1, minWidth: 0, borderWidth: 0, borderRadius: 17 },
+  incoming: { backgroundColor: '#EBEFF5', borderBottomLeftRadius: 3 },
+  outgoing: { backgroundColor: '#0C65D8', borderBottomRightRadius: 3 },
+  messageMeta: { justifyContent: 'flex-end' },
+  composer: { borderTopColor: '#D7DFEA', paddingHorizontal: 16, paddingVertical: 14 },
+  input: { borderRadius: 24, borderColor: '#DCE4EE', backgroundColor: '#EBEFF5' },
+  send: { minWidth: 48, width: 48, minHeight: 48, borderRadius: 24, padding: 0, backgroundColor: '#132944' },
+});

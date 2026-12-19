@@ -49,6 +49,8 @@ function harness(options = {}) {
     acknowledgeVisible: (seq) => reads.push(['read', seq]), ...options.thread };
   const react = {
     memo: (component) => component,
+    createContext: () => ({ Provider: 'MessagesProvider' }),
+    useContext: () => (request) => navigation.push(request),
     useMemo: (callback) => callback(),
     useState: (initial) => { const index = cursor++; if (!(index in slots)) slots[index] = typeof initial === 'function' ? initial() : initial;
       return [slots[index], (next) => { slots[index] = typeof next === 'function' ? next(slots[index]) : next; }]; },
@@ -68,23 +70,27 @@ function harness(options = {}) {
       canGoBack: () => false, back: () => navigation.push('back') },
       useFocusEffect: (callback) => { focusCallbacks.push(callback); }, useLocalSearchParams: () => options.params ?? {} },
     'expo-status-bar': { StatusBar: 'StatusBar' },
-    'react-native': { ...Object.fromEntries(['ActivityIndicator', 'FlatList', 'KeyboardAvoidingView', 'Pressable', 'Text', 'TextInput', 'View'].map((name) => [name, name])), Platform: { OS: 'android' }, StyleSheet: { create: styles => styles },
+    'react-native': { ...Object.fromEntries(['ActivityIndicator', 'FlatList', 'Image', 'KeyboardAvoidingView', 'Modal', 'Pressable', 'Text', 'TextInput', 'View'].map((name) => [name, name])), Platform: { OS: options.platform ?? 'android' }, StyleSheet: { create: styles => styles },
       useWindowDimensions: () => ({ width: options.width ?? 1920, fontScale: 1 }) },
-    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 24, bottom: 16 }) },
+    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 24, bottom: 16, left: 0, right: 8 }) },
+    '@/hooks/use-bottom-nav-height': { useBottomNavHeight: () => 80 },
+    '@/navigation/tab-navigation': load('src/navigation/tab-navigation.ts', {}),
     '@/hooks/use-messaging': hooks, '@/types/messaging': { MESSAGE_MAX_LENGTH: 2000 },
     'react-native-svg': {},
+    '@/assets/images/photosync-logo.png': 'studio-logo',
     '@/components/admin-dashboard-navigation': { DashboardNavigation: 'DashboardNavigation' },
     '@/hooks/use-notification-unread-count': { useNotificationUnreadCount: () => ({ unreadCount: 7 }) },
     '@/styles/admin-dashboard.styles': { hasDashboardSidebar: width => width >= 1024, createDashboardStyles: () => ({}) },
-    './messaging.styles': { messagingStyles: {}, adminThreadStyles: {} },
+    './messaging.styles': { messagingStyles: {}, adminThreadStyles: {}, clientThreadStyles: {} },
   };
   const admin = load('src/features/messaging/admin-messaging-inbox.tsx', imports);
   const module = load('src/features/messaging/messaging-screen.tsx', { ...imports, './admin-messaging-inbox': admin });
-  const entry = load('src/features/messaging/messaging-entry.tsx', imports);
+  const modal = load('src/features/messaging/client-messaging-modal.tsx', { ...imports, './messaging-screen': module });
+  const entry = load('src/features/messaging/messaging-entry.tsx', { ...imports, './client-messaging-modal': modal });
   const notice = load('src/features/messaging/messaging-pending-notice.tsx', imports);
   const render = (component, props = {}) => { cursor = 0; focusCallbacks.length = 0; return component(props); };
   const byLabel = (tree, label) => nodes(tree).find((node) => node.props?.accessibilityLabel === label);
-  return { ...module, ...admin, ...entry, ...notice, capability, identity, thread, inbox, reads, navigation, render, byLabel,
+  return { ...module, ...modal, ...admin, ...entry, ...notice, capability, identity, thread, inbox, reads, navigation, render, byLabel,
     focus: () => focusCallbacks.map((callback) => callback()).filter(Boolean),
     unmount: () => { cleanups.forEach((cleanup) => cleanup()); } };
 }
@@ -113,32 +119,50 @@ test('Messages entry passes booking context and displays a bounded unread badge 
   const h = harness({ unread: 140 });
   const entry = h.render(h.MessagingEntry, { role: 'client', bookingId });
   assert.ok(text(entry).includes('99+')); entry.props.onPress();
-  assert.equal(h.navigation[0].pathname, '/messages'); assert.equal(h.navigation[0].params.bookingId, bookingId);
+  assert.equal(h.navigation[0].bookingId, bookingId);
+  assert.equal(h.navigation[0].pathname, undefined);
   assert.equal(h.reads.length, 0);
 });
 
-test('Inbox preserves existing summaries through refresh errors and paginates explicitly', () => {
-  const h = harness({ inbox: { items: [{ id: threadId, title: 'Studio', unreadCount: 2 }], error: 'Offline', isRefreshing: true, hasMore: true } });
-  const wrapper = h.render(h.MessagingInboxScreen, { role: 'client' });
-  const tree = h.render(wrapper.type, wrapper.props), list = nodes(tree).find((node) => node.type === 'FlatList');
-  assert.equal(list.props.data.length, 1); assert.equal(list.props.refreshing, true);
-  assert.equal(list.props.initialNumToRender, 12); assert.equal(list.props.onEndReached, undefined);
-  list.props.onRefresh(); list.props.ListFooterComponent.props.onPress();
-  assert.ok(h.reads.includes('refresh-inbox')); assert.ok(h.reads.includes('older-inbox'));
+test('Client modal opens over the mounted page and closes without navigation', () => {
+  const h = harness();
+  const page = jsx('View', { testID: 'underlying-page' });
+  const props = { children: page };
+  let tree = h.render(h.ClientMessagesProvider, props);
+  assert.equal(nodes(tree).some(node => node.type === 'Modal'), false);
+  tree.props.value({ bookingId });
+  tree.props.value({ bookingId });
+  tree = h.render(h.ClientMessagesProvider, props);
+  const dialog = nodes(tree).find(node => node.type === 'Modal');
+  assert.equal(dialog.props.transparent, true);
+  assert.equal(tree.props.children[0], page);
+  const frame = dialog.props.children;
+  const frameTree = frame.type(frame.props);
+  h.byLabel(frameTree, 'Close conversation').props.onPress();
+  assert.equal(nodes(h.render(h.ClientMessagesProvider, props)).some(node => node.type === 'Modal'), false);
+  assert.deepEqual(h.navigation, []);
 });
 
-test('Opening a conversation blocks duplicate taps and cannot navigate after blur', async () => {
-  for (const blur of [false, true]) {
-    const response = deferred(); let calls = 0;
-    const h = harness({ inbox: { openClientConversation: async () => { calls++; return response.promise; } } });
-    const wrapper = h.render(h.MessagingInboxScreen, { role: 'client' });
-    const tree = h.render(wrapper.type, wrapper.props), cleanup = h.focus();
-    const button = h.byLabel(nodes(tree).find((node) => node.type === 'FlatList').props.ListHeaderComponent, 'Message studio');
-    button.props.onPress(); button.props.onPress(); assert.equal(calls, 1);
-    if (blur) cleanup.forEach((callback) => callback());
-    response.resolve(threadId); await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(h.navigation.length, blur ? 0 : 1);
+test('The client panel clears the launcher on desktop, tablet, and mobile', () => {
+  for (const [width, expectedBottom] of [[1440, 128], [820, 178], [390, 178]]) {
+    const h = harness({ width, platform: 'web' });
+    const provider = h.render(h.ClientMessagesProvider);
+    provider.props.value();
+    const modal = nodes(h.render(h.ClientMessagesProvider)).find(node => node.type === 'Modal');
+    const frame = modal.props.children;
+    const spacing = frame.type(frame.props).props.style[1];
+    assert.equal(spacing.paddingBottom, expectedBottom);
+    assert.equal(spacing.paddingRight, 28);
   }
+});
+
+test('Old message links open the referenced conversation and leave the landing route', () => {
+  const h = harness({ params: { id: [threadId], bookingId } });
+  h.render(h.ClientMessageLink);
+  h.focus();
+  assert.equal(h.navigation[0].conversationId, threadId);
+  assert.equal(h.navigation[0].bookingId, bookingId);
+  assert.equal(h.navigation[1], '/home');
 });
 
 test('Conversation virtualizes descending data, keeps cached messages on error, and waits for draft hydration', () => {
@@ -170,11 +194,15 @@ test('Failed outgoing rows expose a retry with the original send ID', () => {
   const h = harness({ params: { id: threadId } });
   const wrapper = h.render(h.MessagingConversationScreen, { role: 'client' });
   const list = nodes(h.render(wrapper.type, wrapper.props)).find((node) => node.type === 'FlatList');
-  const row = list.props.renderItem({ item: message({ delivery: 'failed', senderId: 'account-a' }) });
-  const tree = row.type(row.props);
+  const renderRow = (item) => {
+    const group = list.props.renderItem({ item, index: 0 });
+    const row = group.props.children[1];
+    return row.type(row.props);
+  };
+  const tree = renderRow(message({ delivery: 'failed', senderId: 'account-a' }));
   h.byLabel(tree, 'Retry sending message').props.onPress(); assert.deepEqual(h.reads.at(-1), ['retry', 'send-1']);
-  const incoming = list.props.renderItem({ item: message({ delivery: 'failed' }) });
-  assert.equal(h.byLabel(incoming.type(incoming.props), 'Retry sending message'), undefined);
+  const incoming = renderRow(message({ delivery: 'failed' }));
+  assert.equal(h.byLabel(incoming, 'Retry sending message'), undefined);
 });
 
 test('Composer bounds Unicode text, persists edits locally, and rejects whitespace or unavailable sends', async () => {

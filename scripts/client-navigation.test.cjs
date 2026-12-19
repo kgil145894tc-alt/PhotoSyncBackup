@@ -130,6 +130,7 @@ test('Each client tab shares one floating messages launcher and swaps bottom nav
     'expo-router': { Stack: 'Stack', usePathname: () => pathname },
     'react-native': { View: 'View', Platform: { OS: 'web' }, useWindowDimensions: () => ({ width, fontScale: 1 }) },
     '@/components/client-page-chrome': { ClientMessagesLauncher: 'ClientMessagesLauncher' },
+    '@/features/messaging/client-messaging-modal': { ClientMessagesProvider: 'ClientMessagesProvider' },
     '@/hooks/use-bottom-nav-height': { useBottomNavHeight: () => 85 },
     '@/components/bottom-nav': { BottomNav: 'BottomNav' },
     '@/components/client-nav-scroll-provider': { ClientNavScrollProvider: 'Provider' },

@@ -149,6 +149,14 @@ export function usesClientPageHeader(platform: string, width: number, fontScale:
   return platform === 'web' && width / fontScale >= 1000;
 }
 
+export function getClientMessagesLauncherPlacement(desktop: boolean, navHeight: number) {
+  return {
+    right: 20,
+    bottom: desktop ? 28 : navHeight + 16,
+    size: desktop ? 72 : 54,
+  };
+}
+
 export function isBottomNavVisible(pathname: string): boolean {
   return (
     getTabItems(pathname).some((item) => pathname === item.route) ||

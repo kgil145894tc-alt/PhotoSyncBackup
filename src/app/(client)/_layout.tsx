@@ -1,6 +1,7 @@
 import { Stack, usePathname } from 'expo-router';
 import { Platform, View, useWindowDimensions } from 'react-native';
 
+import { ClientMessagesProvider } from '@/features/messaging/client-messaging-modal';
 import { ClientMessagesLauncher } from '@/components/client-page-chrome';
 import { useBottomNavHeight } from '@/hooks/use-bottom-nav-height';
 import { BottomNav } from '@/components/bottom-nav';
@@ -24,7 +25,7 @@ export default function ClientLayout() {
   const reduceMotion = useReducedMotionPreference();
 
   return (
-    <ClientNavScrollProvider><View style={bottomNavStyles.appShell}>
+    <ClientNavScrollProvider><ClientMessagesProvider><View style={bottomNavStyles.appShell}>
       <PushNotificationBootstrap />
       <Stack
         screenOptions={({ route }) => getScreenMotionOptions(route.name, 'client', reduceMotion, Platform.OS)}
@@ -33,6 +34,6 @@ export default function ClientLayout() {
       />
       {showBottomNav ? <BottomNav /> : null}
       {mainPage ? <ClientMessagesLauncher desktop={desktopHeader} navHeight={navHeight} /> : null}
-    </View></ClientNavScrollProvider>
+    </View></ClientMessagesProvider></ClientNavScrollProvider>
   );
 }
