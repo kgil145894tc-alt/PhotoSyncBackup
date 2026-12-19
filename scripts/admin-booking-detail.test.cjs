@@ -390,7 +390,7 @@ function screenHarness(detail = {}, mounted = { current: true }, params = { id: 
     isRefreshing: false, isUpdating: false, refresh: async () => {}, updateStatus: async () => ({ success: true }), ...detail };
   const { default: Screen } = loadModule('src/app/photographer/requests/[id].tsx', {
     'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
-    react: { useRef: (initial) => refs[refCursor++] ?? (refs[refCursor - 1] = { current: initial }),
+    react: { useMemo: (calculate) => calculate(), useRef: (initial) => refs[refCursor++] ?? (refs[refCursor - 1] = { current: initial }),
       useState: (initial) => {
         const index = cursor++;
         if (!(index in states)) states[index] = initial;
@@ -402,17 +402,20 @@ function screenHarness(detail = {}, mounted = { current: true }, params = { id: 
       Platform: { OS: 'android' }, useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }) },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
     'react-native-svg': {}, '@/components/admin-brand-header': {},
+    '@/components/admin-dashboard-navigation': { DashboardNavigation: 'DashboardNavigation' },
     '@/components/app-alert': { showAppAlert: (...args) => alerts.push(args) },
     '@/components/photographer-assignment': { PhotographerAssignment: 'PhotographerAssignment' },
     '@/components/event-team-assignment': { EventTeamAssignment: 'EventTeamAssignment' },
     '@/hooks/use-bottom-nav-height': { useBottomNavHeight: () => 70 },
+    '@/hooks/use-notification-unread-count': { useNotificationUnreadCount: () => ({ unreadCount: 0 }) },
     '@/hooks/use-mounted-ref': { useMountedRef: () => mounted },
     '@/hooks/use-admin-booking-detail': { useAdminBookingDetail: (id) => { assert.equal(id, typeof params.id === 'string' ? params.id : params.id?.[0] ?? ''); return value; } },
     '@/features/photographer/booking-detail/display': { formatStatusLabel: (status) => status, getBookingInclusions: () => [],
       hasSessionDetails: () => false, ...Object.fromEntries(['getBookingDateLabel', 'getBookingDurationLabel', 'getBookingTimeLabel',
         'getBookingWeekday', 'getAdditionalNotes', 'getResolvedStatusMessage', 'getResolvedStatusTitle'].map((name) => [name, () => name])) },
     '@/styles/photographer.styles': { photographerStyles: {} },
-    '@/styles/admin-booking-detail.styles': { adminBookingDetailStyles: {} },
+    '@/styles/admin-booking-detail.styles': { adminBookingDetailStyles: {}, confirmedRegularStyles: {} },
+    '@/styles/admin-dashboard.styles': { createDashboardStyles: () => ({}), hasDashboardSidebar: () => false },
     '@/styles/admin-theme': { adminColors: {} },
   });
   function render() {
@@ -423,6 +426,7 @@ function screenHarness(detail = {}, mounted = { current: true }, params = { id: 
       if (!node || typeof node !== 'object') return;
       if (Array.isArray(node)) return node.forEach(visit);
       nodes.push(node);
+      if (node.type?.name === 'ConfirmedRegularBooking') visit(node.type(node.props));
       visit(node.props?.children);
     }
     visit(wrapper.type(wrapper.props));
@@ -441,6 +445,25 @@ test('Existing confirmed requests expose photographer assignment for the origina
   assert.equal(assignment(), undefined);
   screen.value.booking = { ...screen.value.booking, status: 'confirmed' };
   assert.equal(assignment().props.bookingId, 'b1');
+});
+
+test('Confirmed regular requests use the new details and retain booking actions', () => {
+  const screen = screenHarness({ booking: booking({ status: 'pending', serviceCategory: 'regular' }) });
+  const find = (type) => screen.render().find((node) => node.type === type);
+  assert.equal(find('DashboardNavigation'), undefined);
+
+  screen.value.booking = { ...screen.value.booking, status: 'confirmed' };
+  assert.equal(find('DashboardNavigation').props.active, 'requests');
+  assert.equal(find('PhotographerAssignment').props.bookingId, 'b1');
+  assert.equal(find('PhotographerAssignment').props.detailed, true);
+  assert.ok(screen.texts().includes('Shoot Details'));
+  assert.ok(screen.texts().includes('Confirmed'));
+  assert.ok(screen.button('Mark Completed'));
+
+  screen.value.booking = { ...screen.value.booking, serviceCategory: 'large_event' };
+  assert.equal(find('DashboardNavigation'), undefined);
+  assert.equal(find('PhotographerAssignment'), undefined);
+  assert.equal(find('EventTeamAssignment').props.bookingId, 'b1');
 });
 
 test('Detail screen keeps cached content during refresh and failures, supports native pull, and stops loading on missing rows', () => {

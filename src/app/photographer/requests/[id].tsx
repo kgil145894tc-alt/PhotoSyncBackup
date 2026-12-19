@@ -2,7 +2,7 @@ import { useBottomNavHeight } from '@/hooks/use-bottom-nav-height';
 import { Image } from 'expo-image';
 import { router, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useRef, useState } from 'react';
+import { type ReactNode, useMemo, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Modal,
@@ -18,6 +18,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 
+import { DashboardNavigation } from '@/components/admin-dashboard-navigation';
 import { AdminBrandHeader } from '@/components/admin-brand-header';
 import { showAppAlert } from '@/components/app-alert';
 import { PhotographerAssignment } from '@/components/photographer-assignment';
@@ -35,8 +36,10 @@ import {
   hasSessionDetails,
 } from '@/features/photographer/booking-detail/display';
 import { useAdminBookingDetail } from '@/hooks/use-admin-booking-detail';
+import { useNotificationUnreadCount } from '@/hooks/use-notification-unread-count';
+import { createDashboardStyles, hasDashboardSidebar } from '@/styles/admin-dashboard.styles';
 import { useMountedRef } from '@/hooks/use-mounted-ref';
-import { adminBookingDetailStyles } from '@/styles/admin-booking-detail.styles';
+import { adminBookingDetailStyles, confirmedRegularStyles as regularStyles } from '@/styles/admin-booking-detail.styles';
 import { adminColors } from '@/styles/admin-theme';
 import { photographerStyles } from '@/styles/photographer.styles';
 import { type AdminBookingRequest, type BookingStatus } from '@/types/admin-bookings';
@@ -100,8 +103,80 @@ function BookingDetailContent({ detail, review }: { detail: ReturnType<typeof us
     }
   }
 
+  const summary = booking ? (
+    <>
+      <View style={[styles.adminBookingDetailClientBlock, fontScale > 1.4 && styles.clientBlockStacked]}>
+        <Image
+          contentFit="cover"
+          source={booking.clientAvatarUrl ? { uri: booking.clientAvatarUrl } : require('@/assets/images/admin-booking-detail-avatar.png')}
+          style={styles.adminBookingDetailAvatar}
+        />
+        <View style={[styles.adminBookingDetailClientCopy, fontScale > 1.4 && styles.stackedItem]}>
+          <Text style={styles.adminBookingDetailClientName}>{booking.clientName}</Text>
+          <View style={styles.adminBookingDetailContactRow}>
+            <PhoneIcon />
+            <Text style={styles.adminBookingDetailContactText}>{booking.clientPhone}</Text>
+          </View>
+          <View style={styles.adminBookingDetailContactRow}>
+            <MailIcon />
+            <Text style={styles.adminBookingDetailContactText}>{booking.clientEmail}</Text>
+          </View>
+        </View>
+      </View>
+
+      <Text style={styles.adminBookingDetailSectionTitle}>Requested Service</Text>
+      <View style={[styles.adminBookingDetailServiceCard, useStackedLayout && styles.serviceCardStacked]}>
+        <Image
+          contentFit="cover"
+          source={booking.packageImageUrl ? { uri: booking.packageImageUrl } : require('@/assets/images/admin-booking-detail-service.png')}
+          style={[styles.adminBookingDetailServiceImage, useStackedLayout && styles.serviceImageStacked]}
+        />
+        <View style={[styles.adminBookingDetailServiceCopy, useStackedLayout && styles.stackedItem]}>
+          <Text style={styles.adminBookingDetailServiceTitle}>{booking.packageName}</Text>
+          <Text style={styles.adminBookingDetailServicePrice}>P{booking.packagePrice.toLocaleString('en-PH')}</Text>
+          {getBookingInclusions(booking).slice(0, 5).map((item) => (
+            <View key={item} style={styles.adminBookingDetailInclusionRow}>
+              <InclusionIcon />
+              <Text style={styles.adminBookingDetailInclusionText}>{item}</Text>
+            </View>
+          ))}
+        </View>
+      </View>
+
+      <Text style={styles.adminBookingDetailSectionTitle}>Preferred Date & Time</Text>
+      <View style={[styles.adminBookingDetailDateTimeRow, useStackedLayout && styles.detailRowStacked]}>
+        <View style={[styles.adminBookingDetailDateTimeCard, useStackedLayout && styles.stackedItem]}>
+          <CalendarSmallIcon />
+          <View style={styles.adminBookingDetailDateTimeCopy}>
+            <Text style={styles.adminBookingDetailDateTimePrimary}>{getBookingDateLabel(booking)}</Text>
+            <Text style={styles.adminBookingDetailDateTimeSecondary}>{getBookingWeekday(booking)}</Text>
+          </View>
+        </View>
+        <View style={[styles.adminBookingDetailDateTimeCard, useStackedLayout && styles.stackedItem]}>
+          <ClockIcon />
+          <View style={styles.adminBookingDetailDateTimeCopy}>
+            <Text style={styles.adminBookingDetailDateTimePrimary}>{getBookingTimeLabel(booking)}</Text>
+            <Text style={styles.adminBookingDetailDateTimeSecondary}>{getBookingDurationLabel(booking)}</Text>
+          </View>
+        </View>
+      </View>
+    </>
+  ) : null;
+  const completeButton = (regular = false) => (
+    <Pressable accessibilityRole="button" disabled={!canComplete}
+      onPress={() => handleStatusUpdate('completed')}
+      style={({ pressed }) => [styles.adminBookingDetailConfirmButton, regular && regularStyles.complete,
+        (pressed || !canComplete) && { opacity: 0.82 }]}>
+      <CheckIcon />
+      <Text style={styles.adminBookingDetailConfirmText}>{isUpdating ? 'Updating...' : 'Mark Completed'}</Text>
+    </Pressable>
+  );
+
   return (
     <View style={[styles.container, styles.adminCurvedHeaderScreen]}>
+      {booking?.status === 'confirmed' && booking.serviceCategory === 'regular' ? (
+        <ConfirmedRegularBooking booking={booking} detail={detail} summary={summary} completeAction={completeButton(true)} />
+      ) : <>
       <StatusBar style="light" />
       <AdminBrandHeader
         onBack={() => router.back()}
@@ -126,61 +201,7 @@ function BookingDetailContent({ detail, review }: { detail: ReturnType<typeof us
                 </Text>
               </View>
 
-              <View style={[styles.adminBookingDetailClientBlock, fontScale > 1.4 && styles.clientBlockStacked]}>
-                <Image
-                  contentFit="cover"
-                  source={booking.clientAvatarUrl ? { uri: booking.clientAvatarUrl } : require('@/assets/images/admin-booking-detail-avatar.png')}
-                  style={styles.adminBookingDetailAvatar}
-                />
-                <View style={[styles.adminBookingDetailClientCopy, fontScale > 1.4 && styles.stackedItem]}>
-                  <Text style={styles.adminBookingDetailClientName}>{booking.clientName}</Text>
-                  <View style={styles.adminBookingDetailContactRow}>
-                    <PhoneIcon />
-                    <Text style={styles.adminBookingDetailContactText}>{booking.clientPhone}</Text>
-                  </View>
-                  <View style={styles.adminBookingDetailContactRow}>
-                    <MailIcon />
-                    <Text style={styles.adminBookingDetailContactText}>{booking.clientEmail}</Text>
-                  </View>
-                </View>
-              </View>
-
-              <Text style={styles.adminBookingDetailSectionTitle}>Requested Service</Text>
-              <View style={[styles.adminBookingDetailServiceCard, useStackedLayout && styles.serviceCardStacked]}>
-                <Image
-                  contentFit="cover"
-                  source={booking.packageImageUrl ? { uri: booking.packageImageUrl } : require('@/assets/images/admin-booking-detail-service.png')}
-                  style={[styles.adminBookingDetailServiceImage, useStackedLayout && styles.serviceImageStacked]}
-                />
-                <View style={[styles.adminBookingDetailServiceCopy, useStackedLayout && styles.stackedItem]}>
-                  <Text style={styles.adminBookingDetailServiceTitle}>{booking.packageName}</Text>
-                  <Text style={styles.adminBookingDetailServicePrice}>P{booking.packagePrice.toLocaleString('en-PH')}</Text>
-                  {getBookingInclusions(booking).slice(0, 5).map((item) => (
-                    <View key={item} style={styles.adminBookingDetailInclusionRow}>
-                      <InclusionIcon />
-                      <Text style={styles.adminBookingDetailInclusionText}>{item}</Text>
-                    </View>
-                  ))}
-                </View>
-              </View>
-
-              <Text style={styles.adminBookingDetailSectionTitle}>Preferred Date & Time</Text>
-              <View style={[styles.adminBookingDetailDateTimeRow, useStackedLayout && styles.detailRowStacked]}>
-                <View style={[styles.adminBookingDetailDateTimeCard, useStackedLayout && styles.stackedItem]}>
-                  <CalendarSmallIcon />
-                  <View style={styles.adminBookingDetailDateTimeCopy}>
-                    <Text style={styles.adminBookingDetailDateTimePrimary}>{getBookingDateLabel(booking)}</Text>
-                    <Text style={styles.adminBookingDetailDateTimeSecondary}>{getBookingWeekday(booking)}</Text>
-                  </View>
-                </View>
-                <View style={[styles.adminBookingDetailDateTimeCard, useStackedLayout && styles.stackedItem]}>
-                  <ClockIcon />
-                  <View style={styles.adminBookingDetailDateTimeCopy}>
-                    <Text style={styles.adminBookingDetailDateTimePrimary}>{getBookingTimeLabel(booking)}</Text>
-                    <Text style={styles.adminBookingDetailDateTimeSecondary}>{getBookingDurationLabel(booking)}</Text>
-                  </View>
-                </View>
-              </View>
+              {summary}
 
               <Text style={styles.adminBookingDetailSectionTitle}>Additional Notes</Text>
               <View style={styles.adminBookingDetailNotesBox}>
@@ -221,16 +242,7 @@ function BookingDetailContent({ detail, review }: { detail: ReturnType<typeof us
                     ? <EventTeamAssignment key={booking.id} bookingId={booking.id} />
                     : <PhotographerAssignment bookingId={booking.id} />}
                   <ResolvedRequestPanel booking={booking} />
-                  <View style={styles.adminBookingDetailActionRow}>
-                    <Pressable
-                      accessibilityRole="button"
-                      disabled={!canComplete}
-                      onPress={() => handleStatusUpdate('completed')}
-                      style={({ pressed }) => [styles.adminBookingDetailConfirmButton, (pressed || !canComplete) && { opacity: 0.82 }]}>
-                      <CheckIcon />
-                      <Text style={styles.adminBookingDetailConfirmText}>{isUpdating ? 'Updating...' : 'Mark Completed'}</Text>
-                    </Pressable>
-                  </View>
+                  <View style={styles.adminBookingDetailActionRow}>{completeButton()}</View>
                 </>
               ) : (
                 <>
@@ -243,6 +255,7 @@ function BookingDetailContent({ detail, review }: { detail: ReturnType<typeof us
           </>
         )}
       </ScrollView>
+      </>}
 
       <Modal animationType="fade" onRequestClose={() => { if (!isUpdating) setDecision(false); }} transparent visible={!!decision && booking?.status === 'pending'}>
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.modalKeyboardAvoider}>
@@ -329,6 +342,93 @@ function BookingDetailContent({ detail, review }: { detail: ReturnType<typeof us
       </Modal>
     </View>
   );
+}
+
+function ConfirmedRegularBooking({ booking, detail, summary, completeAction }: {
+  booking: AdminBookingRequest;
+  detail: ReturnType<typeof useAdminBookingDetail>;
+  summary: ReactNode;
+  completeAction: ReactNode;
+}) {
+  const { width, fontScale } = useWindowDimensions();
+  const { bottom } = useSafeAreaInsets();
+  const { unreadCount } = useNotificationUnreadCount();
+  const desktop = hasDashboardSidebar(width, fontScale);
+  const dashboardStyles = useMemo(() => createDashboardStyles(width, fontScale), [width, fontScale]);
+  const details = [
+    { label: 'Shoot Location', value: booking.shootLocation, icon: 'pin' },
+    { label: 'Theme / Concept', value: booking.sessionTheme, icon: 'image' },
+    { label: 'Number of People', value: booking.peopleCount, icon: 'people' },
+    { label: 'Booking Notes', value: booking.specialRequests, icon: 'notes' },
+  ] as const;
+
+  return (
+    <DashboardNavigation active="requests" desktop={desktop} notifications={unreadCount} styles={dashboardStyles}>
+      <StatusBar style="dark" />
+      <ScrollView style={regularStyles.screen}
+        contentContainerStyle={[regularStyles.content, desktop && regularStyles.contentWide, { paddingBottom: bottom + 24 }]}
+        refreshControl={<RefreshControl refreshing={detail.isRefreshing} onRefresh={() => { void detail.refresh(); }} />}>
+        <Pressable accessibilityRole="link" onPress={() => router.navigate('/photographer/requests')}
+          style={({ pressed }) => [regularStyles.back, pressed && regularStyles.pressed]}>
+          <RegularDetailIcon name="back" color={adminColors.blue} />
+          <Text style={regularStyles.backText}>Back to Booking Requests</Text>
+        </Pressable>
+        <View style={regularStyles.titleRow}>
+          <Text accessibilityRole="header" style={regularStyles.title}>Booking Details</Text>
+          <View style={regularStyles.confirmedBadge}>
+            <RegularDetailIcon name="check" color={adminColors.green} size={17} />
+            <Text style={regularStyles.confirmedBadgeText}>Confirmed</Text>
+          </View>
+        </View>
+        {detail.error ? <Text accessibilityRole="alert" style={styles.adminBookingDetailLoading}>{detail.error}</Text> : null}
+        <View style={[regularStyles.columns, desktop && regularStyles.columnsWide]}>
+          <View style={[regularStyles.column, desktop && regularStyles.shootColumn]}>
+            <View style={regularStyles.card}>
+              <Text accessibilityRole="header" style={regularStyles.cardTitle}>Shoot Details</Text>
+              {details.map(({ label, value, icon }, index) => (
+                <View key={label} style={[regularStyles.detailRow, index > 0 && regularStyles.detailDivider]}>
+                  <RegularDetailIcon name={icon} />
+                  <View style={regularStyles.detailCopy}>
+                    <Text style={regularStyles.detailLabel}>{label}</Text>
+                    <Text style={regularStyles.detailValue}>{value?.trim() || '—'}</Text>
+                  </View>
+                </View>
+              ))}
+            </View>
+            <View style={regularStyles.confirmedNotice}>
+              <CheckCircleIcon />
+              <View style={regularStyles.detailCopy}>
+                <Text style={regularStyles.noticeTitle}>{getResolvedStatusTitle(booking.status)}</Text>
+                <Text style={regularStyles.detailLabel}>{getResolvedStatusMessage(booking.status)}</Text>
+              </View>
+            </View>
+          </View>
+          <View style={[regularStyles.column, desktop && regularStyles.assignmentColumn]}>
+            <PhotographerAssignment key={booking.id} bookingId={booking.id} detailed />
+            {completeAction}
+          </View>
+        </View>
+        <View style={regularStyles.summary}>{summary}</View>
+      </ScrollView>
+    </DashboardNavigation>
+  );
+}
+
+const regularIconPaths = {
+  back: 'M20 12H4m7-7-7 7 7 7',
+  check: 'm5 12 4 4L19 6',
+  pin: 'M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1 1 16 0ZM15 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
+  image: 'M3 3h18v18H3zM3 16l5-5 5 5 3-3 5 5M15 8h.01',
+  people: 'M3 21v-2a4 4 0 0 1 4-4h5a4 4 0 0 1 4 4v2H3Zm17 0h2v-2a4 4 0 0 0-3-4M13 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0Zm3-3a3.5 3.5 0 0 1 0 7',
+  notes: 'M5 2h9l5 5v15H5zM14 2v6h5M8 12h8m-8 4h8',
+};
+
+function RegularDetailIcon({ name, color = adminColors.ink, size = 24 }: {
+  name: keyof typeof regularIconPaths; color?: string; size?: number;
+}) {
+  return <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" accessible={false}>
+    <Path d={regularIconPaths[name]} stroke={color} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" />
+  </Svg>;
 }
 
 function getSuccessModalTitle(status: Extract<BookingStatus, 'completed' | 'confirmed' | 'rejected'> | null) {

@@ -8,7 +8,7 @@ import {
 } from '@/services/photographer-assignment';
 import { adminColors as colors } from '@/styles/admin-theme';
 
-export function PhotographerAssignment({ bookingId }: { bookingId: string }) {
+export function PhotographerAssignment({ bookingId, detailed = false }: { bookingId: string; detailed?: boolean }) {
   const mounted = useMountedRef();
   const request = useRef(0);
   const writing = useRef(false);
@@ -83,29 +83,53 @@ export function PhotographerAssignment({ bookingId }: { bookingId: string }) {
     }
   }
 
+  const editAction = options ? (
+    <Pressable accessibilityRole="button" accessibilityState={{ expanded: editing }}
+      disabled={busy} style={styles.button} onPress={() => {
+        setError(''); setEditing(!editing); setSelectedId(assigned?.id); setAdding(false);
+        if (!editing) void refresh();
+      }}>
+      <Text style={styles.buttonText}>{editing ? 'Close photographer options' : assigned ? 'Edit Assignment' : 'Assign Photographer'}</Text>
+    </Pressable>
+  ) : null;
+
   return (
-    <View style={styles.card}>
-      <Text accessibilityRole="header" style={styles.heading}>Photographer Assignment</Text>
-      <Text style={styles.body}>{assigned ? `${assigned.display_name} · Photographer` : options ? 'Not Yet Assigned.'
-        : error ? 'Assignment unavailable' : 'Loading assignment…'}</Text>
+    <View style={[styles.card, detailed && styles.detailCard]}>
+      <Text accessibilityRole="header" style={[styles.heading, detailed && styles.detailHeading]}>Photographer Assignment</Text>
+      {detailed && assigned ? (
+        <View style={styles.assignedRow}>
+          <View style={styles.avatar} accessible={false}>
+            <Text style={styles.initials}>{assigned.display_name.trim().split(/\s+/).slice(0, 2).map(part => part[0]).join('').toUpperCase()}</Text>
+          </View>
+          <View style={styles.assignedCopy}>
+            <Text style={styles.assignedName}>{assigned.display_name}</Text>
+            <Text style={styles.body}>Photographer</Text>
+            {editAction}
+          </View>
+        </View>
+      ) : (
+        <>
+          <Text style={styles.body}>{assigned ? `${assigned.display_name} · Photographer` : options ? 'Not Yet Assigned.'
+            : error ? 'Assignment unavailable' : 'Loading assignment…'}</Text>
+          {editAction}
+        </>
+      )}
       {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
       {!options && error ? <Pressable accessibilityRole="button" style={styles.button} onPress={() => { setError(''); void refresh(); }}>
         <Text style={styles.buttonText}>Try again</Text>
-      </Pressable> : null}
-      {options ? <Pressable accessibilityRole="button" accessibilityState={{ expanded: editing }}
-        disabled={busy} style={styles.button} onPress={() => {
-          setError(''); setEditing(!editing); setSelectedId(assigned?.id); setAdding(false);
-          if (!editing) void refresh();
-        }}>
-        <Text style={styles.buttonText}>{editing ? 'Close photographer options' : assigned ? 'Edit Assignment' : 'Assign Photographer'}</Text>
       </Pressable> : null}
       {editing ? <View style={styles.options}>
         {options?.length ? options.map((option) => <Pressable key={option.id} accessibilityRole="radio"
           accessibilityState={{ checked: selectedId === option.id, disabled: busy || !option.available }}
           disabled={busy || !option.available} onPress={() => { setSelectedId(option.id); setError(''); }}
-          style={[styles.option, selectedId === option.id && styles.selected]}>
-          <Text style={styles.body}>{option.display_name}</Text>
-          <Text style={styles.hint}>{option.available ? option.assigned ? 'Available · currently assigned' : 'Available' : 'Unavailable'}</Text>
+          style={[styles.option, detailed && styles.optionRow, selectedId === option.id && styles.selected]}>
+          {detailed ? <View accessible={false} style={[styles.radio, selectedId === option.id && styles.radioSelected]}>
+            {selectedId === option.id ? <View style={styles.radioDot} /> : null}
+          </View> : null}
+          <View style={detailed && styles.assignedCopy}>
+            <Text style={[styles.body, detailed && styles.optionName]}>{option.display_name}</Text>
+            <Text style={styles.hint}>{option.available ? option.assigned ? 'Available · Currently assigned' : 'Available' : 'Unavailable'}</Text>
+          </View>
         </Pressable>) : <Text style={styles.hint}>Set eligible photographers in Services.</Text>}
         {options?.length && !options.some((option) => option.available)
           ? <Text accessibilityRole="alert" style={styles.hint}>No photographers are available for this booking time.</Text> : null}
@@ -122,7 +146,7 @@ export function PhotographerAssignment({ bookingId }: { bookingId: string }) {
             <Text style={styles.buttonText}>Add to Roster</Text>
           </Pressable>
         </> : <Pressable accessibilityRole="button" disabled={busy} style={styles.secondary} onPress={() => { setError(''); setAdding(true); }}>
-          <Text style={styles.link}>Add photographer to roster</Text>
+          <Text style={styles.link}>{detailed ? 'Add Photographer' : 'Add photographer to roster'}</Text>
         </Pressable>}
       </View> : null}
     </View>
@@ -131,6 +155,18 @@ export function PhotographerAssignment({ bookingId }: { bookingId: string }) {
 
 const styles = StyleSheet.create({
   card: { padding: 16, gap: 10, borderRadius: 16, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
+  detailCard: { borderRadius: 14, padding: 18, gap: 16 },
+  detailHeading: { color: '#0E1B33', fontFamily: 'InterBold', fontSize: 22, lineHeight: 28 },
+  assignedRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 16 },
+  avatar: { width: 56, height: 56, borderRadius: 28, backgroundColor: '#D7E6FA', alignItems: 'center', justifyContent: 'center' },
+  initials: { color: colors.ink, fontFamily: 'InterBold', fontSize: 21 },
+  assignedCopy: { flex: 1, minWidth: 0, gap: 5 },
+  assignedName: { color: '#0E1B33', fontFamily: 'InterBold', fontSize: 18, lineHeight: 25 },
+  optionRow: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  optionName: { fontFamily: 'InterBold' },
+  radio: { width: 20, height: 20, borderWidth: 2, borderRadius: 10, borderColor: colors.muted, alignItems: 'center', justifyContent: 'center' },
+  radioSelected: { borderColor: colors.blue },
+  radioDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: colors.blue },
   heading: { color: colors.ink, fontFamily: 'InterSemiBold', fontSize: 17 },
   body: { color: colors.ink, fontFamily: 'InterMedium', fontSize: 15 },
   hint: { color: colors.muted, fontFamily: 'Inter', fontSize: 13 },

@@ -213,3 +213,38 @@ export const adminBookingDetailStyles = StyleSheet.create({
   },
   bookingDecisionOkText: { color: adminColors.surface, fontFamily: 'InterSemiBold', fontSize: 14, lineHeight: 22, includeFontPadding: false, textAlign: 'center' },
 });
+
+export const confirmedRegularStyles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: '#EDF1FC' },
+  content: { paddingHorizontal: 16, paddingTop: 16, gap: 16 },
+  contentWide: { paddingHorizontal: 28, paddingTop: 16, gap: 20 },
+  back: { alignSelf: 'flex-start', minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  backText: { color: adminColors.blue, fontFamily: 'InterSemiBold', fontSize: 15, flexShrink: 1 },
+  pressed: { opacity: 0.75 },
+  titleRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 14 },
+  title: { color: '#0E1B33', fontFamily: 'InterBold', fontSize: 29, lineHeight: 37 },
+  confirmedBadge: {
+    flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 6,
+    borderRadius: 20, backgroundColor: '#D7F0DD',
+  },
+  confirmedBadgeText: { color: '#146538', fontFamily: 'InterBold', fontSize: 14 },
+  columns: { gap: 18 },
+  columnsWide: { flexDirection: 'row', alignItems: 'flex-start', gap: 20 },
+  column: { gap: 18, minWidth: 0 },
+  shootColumn: { flex: 1.11 },
+  assignmentColumn: { flex: 1 },
+  card: { padding: 18, backgroundColor: adminColors.surface, borderRadius: 14, borderWidth: 1, borderColor: adminColors.border },
+  cardTitle: { color: '#0E1B33', fontFamily: 'InterBold', fontSize: 22, lineHeight: 28, marginBottom: 12 },
+  detailRow: { flexDirection: 'row', alignItems: 'center', gap: 20, paddingHorizontal: 8, paddingVertical: 14 },
+  detailDivider: { borderTopWidth: 1, borderTopColor: adminColors.border },
+  detailCopy: { flex: 1, minWidth: 0, gap: 4 },
+  detailLabel: { color: '#34435A', fontFamily: 'Inter', fontSize: 14, lineHeight: 21 },
+  detailValue: { color: '#0E1B33', fontFamily: 'InterBold', fontSize: 15, lineHeight: 22 },
+  confirmedNotice: {
+    padding: 16, gap: 14, borderRadius: 12, borderWidth: 1, flexDirection: 'row', alignItems: 'flex-start',
+    backgroundColor: '#E3F5E7', borderColor: '#BFDFC5',
+  },
+  noticeTitle: { color: '#146538', fontFamily: 'InterBold', fontSize: 16, lineHeight: 23 },
+  complete: { flex: 0, width: '100%', borderRadius: 12, minHeight: 48 },
+  summary: { paddingBottom: 12 },
+});
