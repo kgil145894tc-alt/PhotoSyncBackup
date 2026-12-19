@@ -336,7 +336,7 @@ export default function PhotographerCalendarSlotsScreen() {
             <View style={styles.summaryCards}>
               <ScheduleMetric label="Operating Hours" minutes={operatingMinutes} color={adminColors.ink} />
               <ScheduleMetric label="Booked Hours" minutes={isLoading || error ? null : scheduleMinutes.booked} color={adminColors.blue} />
-              <ScheduleMetric label="Available Hours" minutes={isLoading || error ? null : scheduleMinutes.available} color={adminColors.green} caption="Open calendar windows. Capacity varies by service." />
+              <ScheduleMetric label="Studio Open Hours" minutes={isLoading || error ? null : scheduleMinutes.available} color={adminColors.green} caption="Excludes studio closures. Staff availability varies by service." />
             </View>
           </View>
         )}
@@ -358,41 +358,46 @@ export default function PhotographerCalendarSlotsScreen() {
             <Text style={[styles.columnStatus, styles.columnLabel]}>Status</Text>
             {managing && <Text style={[styles.columnActions, styles.columnLabel]}>Actions</Text>}
           </View>}
-          {tableSlots.map((slot) => (
-            <View key={slot.id} style={[styles.tableRow, !wideTable && styles.tableRowCompact]}>
-              <TableCell wide={wideTable} label="Time Slot" column={styles.columnTime}>
-                <Text style={styles.slotTime}>{isFullDayUnavailableSlot(slot) ? 'All day' : formatCompactSlotTimeRange(slot)}</Text>
-              </TableCell>
-              <TableCell wide={wideTable} label="Duration" column={styles.columnDuration}>
-                <Text style={styles.cellText}>{isFullDayUnavailableSlot(slot) ? '—' : formatScheduleDuration(Math.max(0, getTimeMinutes(slot.endTime) - getTimeMinutes(slot.startTime)))}</Text>
-              </TableCell>
-              {!managing && <TableCell wide={wideTable} label="Session / Booking Details" column={styles.columnDetails}>
-                {slot.bookingId ? <Pressable accessibilityRole="link"
-                  onPress={() => router.push({ pathname: '/photographer/requests/[id]', params: { id: slot.bookingId! } })}>
-                  <Text style={styles.linkText}>{slot.clientName || 'View booking'}</Text>
-                  <Text style={styles.subtitle}>Confirmed booking</Text>
-                </Pressable> : <Text style={styles.cellText}>{slot.reason || '—'}</Text>}
-              </TableCell>}
-              <TableCell wide={wideTable} label="Status" column={styles.columnStatus}>
-                <View style={[styles.figmaStatusPill, getSlotStatusPillStyle(slot.status)]}>
-                  <View style={[styles.figmaStatusPillDot, getSlotStatusDotStyle(slot.status)]} />
-                  <Text style={[styles.figmaStatusPillText, getSlotStatusTextStyle(slot.status)]}>{formatShortSlotStatus(slot)}</Text>
-                </View>
-              </TableCell>
-              {managing && <TableCell wide={wideTable} label="Actions" column={styles.columnActions}>
-                <View style={styles.manageSlotActions}>
-                  <Pressable accessibilityLabel="Edit time slot" accessibilityRole="button" disabled={statusLocked}
-                    onPress={() => openEditSlotModal(slot)} style={[styles.iconButton, statusLocked && styles.disabled]}>
-                    <SmallPencilIcon />
-                  </Pressable>
-                  <Pressable accessibilityLabel="Delete time slot" accessibilityRole="button" disabled={statusLocked}
-                    onPress={() => openDeleteSlotModal(slot)} style={[styles.iconButton, styles.deleteButton, statusLocked && styles.disabled]}>
-                    <DeleteIcon />
-                  </Pressable>
-                </View>
-              </TableCell>}
-            </View>
-          ))}
+          {tableSlots.map((slot) => {
+            const isOpenWindow = !managing && slot.status === 'available';
+            return (
+              <View key={slot.id} style={[styles.tableRow, !wideTable && styles.tableRowCompact]}>
+                <TableCell wide={wideTable} label="Time Slot" column={styles.columnTime}>
+                  <Text style={styles.slotTime}>{isFullDayUnavailableSlot(slot) ? 'All day' : formatCompactSlotTimeRange(slot)}</Text>
+                </TableCell>
+                <TableCell wide={wideTable} label="Duration" column={styles.columnDuration}>
+                  <Text style={styles.cellText}>{isFullDayUnavailableSlot(slot) ? '—' : formatScheduleDuration(Math.max(0, getTimeMinutes(slot.endTime) - getTimeMinutes(slot.startTime)))}</Text>
+                </TableCell>
+                {!managing && <TableCell wide={wideTable} label="Session / Booking Details" column={styles.columnDetails}>
+                  {slot.bookingId ? <Pressable accessibilityRole="link"
+                    onPress={() => router.push({ pathname: '/photographer/requests/[id]', params: { id: slot.bookingId! } })}>
+                    <Text style={styles.linkText}>{slot.clientName || 'View booking'}</Text>
+                    <Text style={styles.subtitle}>Confirmed booking</Text>
+                  </Pressable> : <Text style={styles.cellText}>{slot.reason || '—'}</Text>}
+                </TableCell>}
+                <TableCell wide={wideTable} label="Status" column={styles.columnStatus}>
+                  <View style={[styles.figmaStatusPill, isOpenWindow ? styles.openWindowPill : getSlotStatusPillStyle(slot.status)]}>
+                    <View style={[styles.figmaStatusPillDot, isOpenWindow ? styles.openWindowDot : getSlotStatusDotStyle(slot.status)]} />
+                    <Text style={[styles.figmaStatusPillText, isOpenWindow ? styles.openWindowText : getSlotStatusTextStyle(slot.status)]}>
+                      {isOpenWindow ? 'Open window' : formatShortSlotStatus(slot)}
+                    </Text>
+                  </View>
+                </TableCell>
+                {managing && <TableCell wide={wideTable} label="Actions" column={styles.columnActions}>
+                  <View style={styles.manageSlotActions}>
+                    <Pressable accessibilityLabel="Edit time slot" accessibilityRole="button" disabled={statusLocked}
+                      onPress={() => openEditSlotModal(slot)} style={[styles.iconButton, statusLocked && styles.disabled]}>
+                      <SmallPencilIcon />
+                    </Pressable>
+                    <Pressable accessibilityLabel="Delete time slot" accessibilityRole="button" disabled={statusLocked}
+                      onPress={() => openDeleteSlotModal(slot)} style={[styles.iconButton, styles.deleteButton, statusLocked && styles.disabled]}>
+                      <DeleteIcon />
+                    </Pressable>
+                  </View>
+                </TableCell>}
+              </View>
+            );
+          })}
           {!tableSlots.length && !error && (
             <Text style={styles.empty}>{scheduleLoading ? 'Loading time slots…' : isSelectedDayClosed ? 'Unavailable all day.' : 'No time slots or bookings for this date.'}</Text>
           )}

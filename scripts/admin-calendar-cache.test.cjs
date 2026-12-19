@@ -516,3 +516,17 @@ test('Closing the Time Slots date picker leaves the selected schedule in place',
   assert.equal(params.date, '2026-12-19');
   assert.equal(button('Close date picker'), undefined);
 });
+
+
+test('Daily Schedule separates open studio windows from confirmed bookings', () => {
+  const items = [
+    { id: 'hours', status: 'available', startTime: '08:00:00', endTime: '17:00:00' },
+    { id: 'booking-b1', bookingId: 'b1', clientName: 'Client A', status: 'booked', startTime: '12:00:00', endTime: '15:00:00' },
+  ];
+  const harness = screenHarness('src/app/photographer/calendar-slots.tsx', { ...readyScreen, items }, {}, 1440);
+  const output = visibleText(harness.render());
+  assert.match(output, /Studio Open Hours.*9 hours.*Staff availability varies by service/);
+  assert.match(output, /8:00 AM - 5:00 PM.*Open window/);
+  assert.match(output, /Client A.*Confirmed booking.*Booked/);
+  assert.doesNotMatch(output, /\bAvailable\b/);
+});
