@@ -294,7 +294,7 @@ function screenHarness(initialCatalog, mutations = {}, width = 375) {
     } },
     'expo-router': { router: { push: route => routes.push(route) } },
     'expo-image': { Image: 'Image' }, 'expo-image-picker': {}, 'expo-status-bar': { StatusBar: 'StatusBar' },
-    'react-native': { useWindowDimensions: () => ({ width, fontScale: 1 }), View: 'View', Text: 'Text', Pressable: 'Pressable', ScrollView: 'ScrollView', FlatList: 'FlatList', RefreshControl: 'RefreshControl' },
+    'react-native': { useWindowDimensions: () => ({ width, fontScale: 1 }), View: 'View', Text: 'Text', Pressable: 'Pressable', ScrollView: 'ScrollView', FlatList: 'FlatList', RefreshControl: 'RefreshControl', KeyboardAvoidingView: 'KeyboardAvoidingView', Modal: 'Modal', TextInput: 'TextInput', Platform: { OS: 'web' } },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }, 'react-native-svg': {},
     '@/components/app-alert': { showAppAlert: (...args) => alerts.push(args) }, '@/components/admin-dashboard-navigation': { DashboardNavigation: 'DashboardNavigation' },
     '@/hooks/use-notification-unread-count': { useNotificationUnreadCount: () => ({ unreadCount: 2 }) },
@@ -308,7 +308,7 @@ function screenHarness(initialCatalog, mutations = {}, width = 375) {
     '@/hooks/use-admin-service-catalog': { useAdminServiceCatalog: () => currentCatalog },
     '@/services/service-catalog': mutations,
     '@/styles/admin-theme': { adminColors: { surface: '#FFFFFF', muted: '#65758B' } },
-    '@/styles/photographer.styles': { photographerStyles: {} }, '@/styles/service-form.styles': { serviceFormStyles: {} },
+    '@/styles/photographer.styles': { photographerStyles: {} }, '@/styles/service-form.styles': { serviceFormStyles: {}, addServiceFormStyles: {} },
   });
   function render() {
     const wrapper = Screen();
@@ -321,6 +321,14 @@ function screenHarness(initialCatalog, mutations = {}, width = 375) {
       if (!node || typeof node !== 'object') return;
       if (Array.isArray(node)) return node.forEach(visit);
       nodes.push(node);
+      if (node.type?.name === 'ServiceForm' && node.props.inline) {
+        visit(node.type(node.props));
+        return;
+      }
+      if (['CatalogFormLayout', 'ServiceFieldRow', 'FormInput', 'FormActions', 'FormError', 'ImagePickerField', 'ActiveToggle'].includes(node.type?.name)) {
+        visit(node.type(node.props));
+        return;
+      }
       if (node.type === 'FlatList') {
         visit(node.props.ListHeaderComponent);
         const rows = node.props.data ?? [];
@@ -363,8 +371,8 @@ test('An inactive-only catalog remains visible to admins with an edit path to re
   assert.ok(renderedCard.some(node => node.props?.accessibilityLabel === 'Delete Portrait'));
   renderedCard.find(node => node.props?.accessibilityLabel === 'Edit Portrait').props.onPress();
   nodes = harness.render().nodes;
-  const form = nodes.find(node => node.type?.name === 'ServiceFormModal');
-  assert.equal(form.props.visible, true);
+  const form = nodes.find(node => node.type?.name === 'ServiceForm');
+  assert.ok(form.props.inline);
   assert.equal(form.props.service.id, 's1');
   assert.equal(form.props.service.isActive, false);
 });
@@ -439,11 +447,11 @@ test('Account scope resets open forms and service selection through the content 
   let { nodes, wrapper } = harness.render();
   nodes.find((node) => node.props?.accessibilityLabel === 'Add service category').props.onPress();
   ({ nodes } = harness.render());
-  assert.ok(nodes.find((node) => node.type?.name === 'ServiceFormModal').props.visible);
+  assert.ok(nodes.find((node) => node.type?.name === 'ServiceForm').props.inline);
   harness.setCatalog({ ...ready(), accountId: 'admin-b' });
   const next = harness.render();
   assert.notEqual(next.wrapper.key, wrapper.key);
-  assert.equal(next.nodes.find((node) => node.type?.name === 'ServiceFormModal').props.visible, false);
+  assert.equal(next.nodes.find((node) => node.type?.name === 'ServiceForm'), undefined);
 });
 
 test('Delete completion after navigation makes no local state updates or alerts', async () => {
@@ -487,6 +495,90 @@ test('Services keeps the Add Service action and links to the existing Event Team
     assert.equal(harness.routes[0].pathname, '/photographer/staff');
     assert.equal(harness.routes[0].params.tab, 'event-team');
     nodes.find(node => node.props?.accessibilityLabel === 'Add service category').props.onPress();
-    assert.equal(harness.render().nodes.find(node => node.type?.name === 'ServiceFormModal').props.visible, true);
+    const add = harness.render().nodes;
+    assert.equal(add.find(node => node.type === 'DashboardNavigation').props.active, 'services');
+    assert.equal(add.some(node => node.type === 'Modal' || node.type === 'FlatList'), false);
+    assert.match(text(add), /Back to Services.*Add New Service/);
+    assert.equal(harness.routes.length, 1);
+    const inputList = add.find(node => node.type === 'ScrollView');
+    const formActions = add.find(node => node.type?.name === 'FormActions');
+    assert.ok(inputList);
+    assert.ok(formActions);
+    assert.equal(inputList.props.children.includes(formActions), false);
+    assert.match(text(cardNodes({ type: () => inputList, props: {} })), /Add New Service/);
+    formActions.props.onCancel();
+    assert.ok(harness.render().nodes.some(node => node.type === 'FlatList'));
   }
+});
+
+
+test('Inline Add Service keeps the existing fields and uses the existing validation and save handlers', async () => {
+  const writes = [];
+  const harness = screenHarness(ready(), {
+    saveServiceCategory: async values => { writes.push(values); return { success: true }; },
+  }, 1440);
+  const find = (predicate) => harness.render().nodes.find(predicate);
+  find(node => node.props?.accessibilityLabel === 'Add service category').props.onPress();
+  const actions = () => find(node => node.type?.name === 'FormActions');
+  await actions().props.onSave();
+  assert.match(text(harness.render().nodes), /Please select a service category/);
+  assert.equal(writes.length, 0);
+
+  const inputs = harness.render().nodes.filter(node => node.type === 'TextInput');
+  assert.deepEqual(inputs.map(node => node.props.accessibilityLabel), [
+    'Service Name', 'Description', 'Base Price', 'Duration Hours', 'Duration Minutes',
+    'Preparation Time (minutes)', 'Minimum Notice (days)',
+  ]);
+  assert.ok(find(node => node.props?.accessibilityLabel === 'Add Photo'));
+  assert.ok(find(node => node.props?.accessibilityRole === 'switch'));
+  find(node => node.props?.accessibilityLabel === 'Large Event Service').props.onPress();
+  assert.match(text(harness.render().nodes), /Required Event Team Positions/);
+  find(node => node.props?.accessibilityLabel === 'Regular Photography Service').props.onPress();
+  inputs.find(node => node.props.accessibilityLabel === 'Service Name').props.onChangeText('Studio Graduation');
+  inputs.find(node => node.props.accessibilityLabel === 'Duration Minutes').props.onChangeText('30');
+  await actions().props.onSave();
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].serviceCategory, 'regular');
+  assert.equal(writes[0].durationMinutes, 30);
+  assert.equal(writes[0].slug, 'studio-graduation');
+  assert.ok(find(node => node.type === 'FlatList'));
+});
+
+
+test('Edit Service scrolls within Services, prepopulates values, and saves the existing service ID', async () => {
+  const initial = ready();
+  const service = {
+    ...initial.services[0], name: 'Portrait', slug: 'studio-portraits', description: 'Existing description', basePrice: 349,
+    durationMinutes: 75, bufferMinutes: 20, minimumNoticeDays: 3,
+    serviceCategory: 'regular', imageUrl: 'https://example.test/portrait.jpg',
+  };
+  const writes = [];
+  const harness = screenHarness({ ...initial, services: [service] }, {
+    saveServiceCategory: async values => { writes.push(values); return { success: true }; },
+  }, 1440);
+  const card = harness.render().nodes.find(node => node.type?.name === 'AdminServiceItem');
+  cardNodes(card).find(node => node.props?.accessibilityLabel === 'Edit Portrait').props.onPress();
+
+  const nodes = harness.render().nodes;
+  assert.equal(nodes.find(node => node.type === 'DashboardNavigation').props.active, 'services');
+  assert.equal(nodes.some(node => node.type === 'Modal' || node.type === 'FlatList'), false);
+  assert.equal(harness.routes.length, 0);
+  const [scroll] = nodes.filter(node => node.type === 'ScrollView');
+  assert.match(text(cardNodes({ type: () => scroll, props: {} })), /Edit Service.*Update the details of your existing service/);
+  const inputs = nodes.filter(node => node.type === 'TextInput');
+  assert.deepEqual(inputs.map(node => node.props.value), ['Portrait', 'Existing description', '349', '1', '15', '20', '3']);
+  assert.equal(nodes.find(node => node.props?.accessibilityLabel === 'Regular Photography Service').props.accessibilityState.checked, true);
+  assert.equal(nodes.find(node => node.type?.name === 'ImagePickerField').props.imageUrl, service.imageUrl);
+  const actions = () => harness.render().nodes.find(node => node.type?.name === 'FormActions');
+  assert.equal(actions().props.saveLabel, 'Save Service');
+  assert.equal(actions().props.icon, 'check');
+
+  inputs.find(node => node.props.accessibilityLabel === 'Description').props.onChangeText('Updated description');
+  await actions().props.onSave();
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].id, service.id);
+  assert.equal(writes[0].slug, service.slug);
+  assert.equal(writes[0].description, 'Updated description');
+  assert.equal(writes[0].imageUrl, service.imageUrl);
+  assert.ok(harness.render().nodes.some(node => node.type === 'FlatList'));
 });

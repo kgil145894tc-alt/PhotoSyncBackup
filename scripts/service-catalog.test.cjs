@@ -82,9 +82,9 @@ test('Service create and edit persist category and roles, and the catalog reload
 
 test('Add and Edit Service require a category and show the five required event positions', async () => {
   const page = fs.readFileSync(path.join(__dirname, '../src/app/photographer/services.tsx'), 'utf8');
-  const form = page.slice(page.indexOf('function ServiceFormModal('), page.indexOf('function PackageFormModal('));
+  const form = page.slice(page.indexOf('function ServiceForm('), page.indexOf('function PackageFormModal('));
   const helpers = page.slice(page.indexOf('function toSlug('), page.indexOf('function formatPackageCount('));
-  const output = ts.transpileModule(form + helpers + '\nexports.Form = ServiceFormModal;', {
+  const output = ts.transpileModule(form + helpers + '\nexports.Form = ServiceForm;', {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;
   const state = [];
@@ -101,7 +101,7 @@ test('Add and Edit Service require a category and show the five required event p
       if (!(index in state)) state[index] = value;
       return [state[index], (next) => { state[index] = typeof next === 'function' ? next(state[index]) : next; }];
     },
-    formStyles: {},
+    formStyles: {}, addStyles: {},
     Modal: 'Modal', View: 'View', Text: 'Text', Pressable: 'Pressable',
     CatalogFormLayout: 'CatalogFormLayout', FormInput: 'FormInput',
     ImagePickerField: 'ImagePickerField', ActiveToggle: 'ActiveToggle',
@@ -113,7 +113,7 @@ test('Add and Edit Service require a category and show the five required event p
     : node?.props ? [node, ...components(node.props.children)] : [];
   const render = (service = null) => {
     cursor = 0;
-    return components(exports.Form({ service, services: [], visible: true, onClose() {}, onSaved: async () => {} }));
+    return components(exports.Form({ service, services: [], inline: { wide: true, footerInset: 0 }, onClose() {}, onSaved: async () => {} }));
   };
   const select = (nodes, label) => nodes.find((node) =>
     node.type === 'Pressable' && components(node).some((child) => child.type === 'Text' && child.props.children.includes(label)));

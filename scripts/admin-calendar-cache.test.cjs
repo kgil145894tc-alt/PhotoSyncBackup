@@ -279,11 +279,12 @@ test('Older requests finishing last cannot evict the most recently visited month
   assert.ok(cache.getSnapshot().entries.nov);
 });
 
-function screenHarness(file, snapshot, dataByMonth = {}, width = 375) {
+function screenHarness(file, snapshot, dataByMonth = {}, width = 375, routeParams = { date: '2026-10-07' }, calendarMutations = {}) {
   const jsx = (type, props) => ({ type, props });
   const selection = [];
   const observedMonths = [];
   const pushedRoutes = [];
+  const dismissedRoutes = [];
   let stateIndex = 0;
   const calendarDateGuards = loadModule('src/services/calendar-date-guards.ts');
   const services = loadModule('src/services/calendar.ts', {
@@ -295,13 +296,14 @@ function screenHarness(file, snapshot, dataByMonth = {}, width = 375) {
     'react/jsx-runtime': { jsx, jsxs: jsx },
     react: {
       useMemo: (callback) => callback(),
+      useRef: (value) => ({ current: value }),
       useState: (initial) => {
         const index = stateIndex++;
         if (!(index in selection)) selection[index] = typeof initial === 'function' ? initial() : initial;
         return [selection[index], (value) => { selection[index] = typeof value === 'function' ? value(selection[index]) : value; }];
       },
     },
-    'expo-router': { router: { push: (route) => pushedRoutes.push(route), back: () => {} }, useLocalSearchParams: () => ({ date: '2026-10-07' }) },
+    'expo-router': { router: { push: (route) => pushedRoutes.push(route), dismissTo: (route) => dismissedRoutes.push(route), setParams: (params) => Object.assign(routeParams, params), back: () => {} }, useLocalSearchParams: () => routeParams },
     'expo-image': { Image: 'Image' }, 'expo-status-bar': { StatusBar: 'StatusBar' },
     'react-native': { View: 'View', Text: 'Text', Pressable: 'Pressable', ScrollView: 'ScrollView', RefreshControl: 'RefreshControl', Modal: 'Modal', TextInput: 'TextInput', KeyboardAvoidingView: 'KeyboardAvoidingView', Platform: { OS: 'android' }, useWindowDimensions: () => ({ width, fontScale: 1 }) },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
@@ -311,11 +313,13 @@ function screenHarness(file, snapshot, dataByMonth = {}, width = 375) {
     '@/hooks/use-studio-calendar-clock': { useStudioCalendarClock: () => new Date('2026-10-31T00:00:00Z') },
     '@/services/calendar-date-guards': { ...calendarDateGuards,
       getStudioDateTime: () => ({ date: '2026-10-31', time: '08:00:00' }) },
+    '@/hooks/use-admin-studio-settings': { useAdminStudioSettings: () => ({ settings: { workingStartTime: '08:00:00', workingEndTime: '17:00:00' } }) },
+    '@/features/photographer/calendar-schedule': loadModule('src/features/photographer/calendar-schedule.ts'),
     '@/hooks/use-admin-calendar': {
       useAdminCalendarMonth: (month) => { observedMonths.push(month); return { ...snapshot, items: dataByMonth[month] ?? snapshot.items }; },
       useAdminCalendarDay: () => snapshot,
     },
-    '@/services/calendar': { ...services, getCurrentDateString: () => '2026-10-31',
+    '@/services/calendar': { ...services, ...calendarMutations, getCurrentDateString: () => '2026-10-31',
       getCalendarDaySummaries: () => { throw new Error('Screen must not fetch directly'); } },
     '@/styles/photographer.styles': { photographerStyles: {} },
     '@/components/admin-dashboard-navigation': { DashboardNavigation: 'DashboardNavigation' },
@@ -337,12 +341,13 @@ function screenHarness(file, snapshot, dataByMonth = {}, width = 375) {
       if (Array.isArray(node)) return node.forEach(visit);
       if (node.type === 'Modal' && !node.props.visible) return;
       nodes.push(node);
+      if (['TableCell', 'ScheduleMetric', 'AvailabilityOption'].includes(node.type?.name)) visit(node.type(node.props));
       visit(node.props?.children);
     }
     visit(Screen());
     return nodes;
   }
-  return { render, observedMonths, pushedRoutes, selection };
+  return { render, observedMonths, pushedRoutes, dismissedRoutes, selection };
 }
 const visibleText = (nodes) => nodes.filter((node) => node.type === 'Text').map((node) => node.props.children).join(' ');
 const readyScreen = { items: [], error: null, isLoading: false, isRefreshing: false, refresh: async () => {}, reconcile: async () => {} };
@@ -431,4 +436,52 @@ test('Calendar opens the selected day in both desktop and mobile layouts', () =>
     find('View time slots').props.onPress();
     assert.deepEqual(harness.pushedRoutes, ['/photographer/calendar-slots?date=2026-10-20']);
   }
+});
+
+
+test('Time Slots uses the Calendar dashboard and navigates across dates', () => {
+  const params = { date: '2099-12-31' };
+  const harness = screenHarness('src/app/photographer/calendar-slots.tsx', readyScreen, {}, 1440, params);
+  const shell = harness.render().find(node => node.type === 'DashboardNavigation');
+  assert.equal(shell.props.active, 'calendar');
+  assert.equal(shell.props.desktop, true);
+  assert.match(visibleText(harness.render()), /Daily Schedule/);
+  assert.match(visibleText(harness.render()), /Operating Hours.*9 hours/);
+  harness.render().find(node => node.props?.accessibilityLabel === 'Next date').props.onPress();
+  assert.equal(params.date, '2100-01-01');
+  const edit = harness.render().find(node => node.props?.accessibilityLabel === 'Edit Schedule');
+  edit.props.onPress();
+  assert.equal(harness.pushedRoutes[0].params.mode, 'manage');
+});
+
+test('Manage Date saves a staged availability change and returns to the same date', async () => {
+  const params = { date: '2099-10-07', mode: 'manage' };
+  const writes = [];
+  const harness = screenHarness('src/app/photographer/calendar-slots.tsx', readyScreen, {}, 1440, params, {
+    markCalendarDayUnavailable: async (date) => { writes.push(date); return { success: true }; },
+  });
+  const nodes = harness.render();
+  assert.match(visibleText(nodes), /Manage Date.*Date Settings/);
+  const option = nodes.find(node => node.type?.name === 'AvailabilityOption' && node.props.label === 'Unavailable');
+  option.props.onPress();
+  assert.deepEqual(writes, []);
+  const save = harness.render().find(node => node.type === 'Pressable' && node.props.children?.props?.children === 'Save Changes');
+  await save.props.onPress();
+  assert.deepEqual(writes, [params.date]);
+  assert.equal(harness.dismissedRoutes[0].params.date, params.date);
+  assert.equal(harness.dismissedRoutes[0].params.mode, undefined);
+});
+
+test('Schedule metrics count overlapping clock time once and leave parallel availability intact', () => {
+  const { getScheduleMinutes, formatScheduleDuration } = loadModule('src/features/photographer/calendar-schedule.ts');
+  const slots = [
+    { status: 'available', startTime: '08:00', endTime: '17:00' },
+    { status: 'booked', startTime: '09:00', endTime: '10:00' },
+    { status: 'booked', startTime: '09:30', endTime: '10:30' },
+    { status: 'unavailable', startTime: '12:00', endTime: '12:45' },
+  ];
+  assert.equal(getScheduleMinutes(slots, false).booked, 90);
+  assert.equal(getScheduleMinutes(slots, false).available, 495);
+  assert.equal(getScheduleMinutes(slots, true).available, 0);
+  assert.equal(formatScheduleDuration(75), '1 hour 15 minutes');
 });

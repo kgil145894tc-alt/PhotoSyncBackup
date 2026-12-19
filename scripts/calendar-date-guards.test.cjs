@@ -202,14 +202,15 @@ function screenHarness(date = '2026-10-07') {
   const fixture = serviceHarness();
   const selection = [], alerts = [];
   let stateIndex = 0;
+  let mode;
   const { default: Screen } = loadModule('src/app/photographer/calendar-slots.tsx', {
     'react/jsx-runtime': { jsx, jsxs: jsx },
-    react: { useMemo: (callback) => callback(), useState: (initial) => {
+    react: { useRef: (value) => ({ current: value }), useMemo: (callback) => callback(), useState: (initial) => {
       const index = stateIndex++;
       if (!(index in selection)) selection[index] = typeof initial === 'function' ? initial() : initial;
       return [selection[index], (value) => { selection[index] = typeof value === 'function' ? value(selection[index]) : value; }];
     } },
-    'expo-router': { router: { back() {} }, useLocalSearchParams: () => ({ date }) },
+    'expo-router': { router: { push: (target) => { mode = target.params.mode; }, dismissTo: () => { mode = undefined; } }, useLocalSearchParams: () => ({ date, mode }) },
     'expo-image': { Image: 'Image' }, 'expo-status-bar': { StatusBar: 'StatusBar' },
     'react-native': { Modal: 'Modal', Pressable: 'Pressable', RefreshControl: 'RefreshControl', ScrollView: 'ScrollView',
       Text: 'Text', TextInput: 'TextInput', View: 'View', KeyboardAvoidingView: 'KeyboardAvoidingView', Platform: { OS: 'android' }, useWindowDimensions: () => ({ width: 375, fontScale: 1 }) },
@@ -223,13 +224,18 @@ function screenHarness(date = '2026-10-07') {
     '@/hooks/use-studio-calendar-clock': { useStudioCalendarClock: () => new fixture.time.Date() },
     '@/services/calendar-date-guards': fixture.guards, '@/services/calendar': fixture.api,
     '@/components/app-alert': { showAppAlert: (...args) => alerts.push(args) },
+    '@/components/admin-dashboard-navigation': { DashboardNavigation: 'DashboardNavigation' },
+    '@/hooks/use-notification-unread-count': { useNotificationUnreadCount: () => ({ unreadCount: 0 }) },
+    '@/hooks/use-admin-studio-settings': { useAdminStudioSettings: () => ({}) },
+    '@/features/photographer/calendar-schedule': loadModule('src/features/photographer/calendar-schedule.ts'),
+    '@/styles/admin-dashboard.styles': { createDashboardStyles: () => ({}), hasDashboardSidebar: () => false },
     '@/styles/photographer.styles': { photographerStyles: {} },
     '@/styles/admin-calendar-slots.styles': { adminCalendarSlotsStyles: {} },
     '@/styles/admin-theme': { adminColors: {} },
   }, { Date: fixture.time.Date });
   return { ...fixture, alerts, render: () => { stateIndex = 0; return nodesIn(Screen()); } };
 }
-const manage = (nodes) => nodes.find((node) => node.props.accessibilityLabel === 'Manage time slots');
+const manage = (nodes) => nodes.find((node) => node.props.accessibilityLabel === 'Edit Schedule');
 const button = (nodes, text) => nodes.find((node) => node.type === 'Pressable' && textIn(nodesIn(node)) === text);
 
 test('Past calendar dates remain visible with disabled editing, and direct callbacks cannot open the form', () => {

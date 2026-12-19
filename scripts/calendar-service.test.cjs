@@ -129,6 +129,17 @@ test('Day details preserve booking identity, custom windows and closed-day behav
   assert.equal(closedSlots[0].status, 'unavailable');
 });
 
+test('Admin schedule keeps every booking when sessions share the same time window', async () => {
+  const { api } = setup({
+    bookedRows: ['b1', 'b2'].map(id => ({ id, start_time: '08:00:00', end_time: '17:00:00' })),
+  });
+  const slots = await api.getCalendarSlotsForDate('2026-10-07', { throwOnError: true });
+  assert.equal(slots.filter((slot) => slot.status === 'available').length, 1);
+  assert.equal(slots.filter((slot) => slot.status === 'booked').length, 2);
+  assert.ok(slots.some((slot) => slot.bookingId === 'b1'));
+  assert.ok(slots.some((slot) => slot.bookingId === 'b2'));
+});
+
 test('Client availability continues to query the server each time and include active pending bookings', async () => {
   const { api, queries } = setup({ bookedRows: [{ id: 'pending-b1', start_time: '08:00:00', end_time: '10:00:00' }] });
   for (let i = 0; i < 2; i++) {

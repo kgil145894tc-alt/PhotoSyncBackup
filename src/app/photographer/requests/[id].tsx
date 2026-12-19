@@ -381,33 +381,43 @@ function ConfirmedRegularBooking({ booking, detail, summary, completeAction }: {
           </View>
         </View>
         {detail.error ? <Text accessibilityRole="alert" style={styles.adminBookingDetailLoading}>{detail.error}</Text> : null}
-        <View style={[regularStyles.columns, desktop && regularStyles.columnsWide]}>
-          <View style={[regularStyles.column, desktop && regularStyles.shootColumn]}>
-            <View style={regularStyles.card}>
-              <Text accessibilityRole="header" style={regularStyles.cardTitle}>Shoot Details</Text>
-              {details.map(({ label, value, icon }, index) => (
-                <View key={label} style={[regularStyles.detailRow, index > 0 && regularStyles.detailDivider]}>
-                  <RegularDetailIcon name={icon} />
-                  <View style={regularStyles.detailCopy}>
-                    <Text style={regularStyles.detailLabel}>{label}</Text>
-                    <Text style={regularStyles.detailValue}>{value?.trim() || '—'}</Text>
+        <PhotographerAssignment key={booking.id} bookingId={booking.id} detailed
+          renderLayout={(assignmentCard, photographerLabel) => (
+            <View style={[regularStyles.columns, desktop && regularStyles.columnsWide]}>
+              <View style={[regularStyles.column, desktop && regularStyles.shootColumn]}>
+                <View style={regularStyles.card}>
+                  <Text accessibilityRole="header" style={regularStyles.cardTitle}>Shoot Details</Text>
+                  {details.map(({ label, value, icon }, index) => (
+                    <View key={label} style={[regularStyles.detailRow, index > 0 && regularStyles.detailDivider]}>
+                      <RegularDetailIcon name={icon} />
+                      <View style={regularStyles.detailCopy}>
+                        <Text style={regularStyles.detailLabel}>{label}</Text>
+                        <Text style={regularStyles.detailValue}>{value?.trim() || '—'}</Text>
+                      </View>
+                    </View>
+                  ))}
+                  <View style={[regularStyles.detailRow, regularStyles.detailDivider]}>
+                    <RegularDetailIcon name="photographer" />
+                    <View style={regularStyles.detailCopy}>
+                      <Text style={regularStyles.detailLabel}>Assigned Photographer</Text>
+                      <Text style={regularStyles.detailValue}>{photographerLabel}</Text>
+                    </View>
                   </View>
                 </View>
-              ))}
-            </View>
-            <View style={regularStyles.confirmedNotice}>
-              <CheckCircleIcon />
-              <View style={regularStyles.detailCopy}>
-                <Text style={regularStyles.noticeTitle}>{getResolvedStatusTitle(booking.status)}</Text>
-                <Text style={regularStyles.detailLabel}>{getResolvedStatusMessage(booking.status)}</Text>
+                <View style={regularStyles.confirmedNotice}>
+                  <CheckCircleIcon />
+                  <View style={regularStyles.detailCopy}>
+                    <Text style={regularStyles.noticeTitle}>{getResolvedStatusTitle(booking.status)}</Text>
+                    <Text style={regularStyles.detailLabel}>{getResolvedStatusMessage(booking.status)}</Text>
+                  </View>
+                </View>
+              </View>
+              <View style={[regularStyles.column, desktop && regularStyles.assignmentColumn]}>
+                {assignmentCard}
+                {completeAction}
               </View>
             </View>
-          </View>
-          <View style={[regularStyles.column, desktop && regularStyles.assignmentColumn]}>
-            <PhotographerAssignment key={booking.id} bookingId={booking.id} detailed />
-            {completeAction}
-          </View>
-        </View>
+          )} />
         <View style={regularStyles.summary}>{summary}</View>
       </ScrollView>
     </DashboardNavigation>
@@ -421,6 +431,7 @@ const regularIconPaths = {
   image: 'M3 3h18v18H3zM3 16l5-5 5 5 3-3 5 5M15 8h.01',
   people: 'M3 21v-2a4 4 0 0 1 4-4h5a4 4 0 0 1 4 4v2H3Zm17 0h2v-2a4 4 0 0 0-3-4M13 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0Zm3-3a3.5 3.5 0 0 1 0 7',
   notes: 'M5 2h9l5 5v15H5zM14 2v6h5M8 12h8m-8 4h8',
+  photographer: 'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z',
 };
 
 function RegularDetailIcon({ name, color = adminColors.ink, size = 24 }: {

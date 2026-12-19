@@ -139,6 +139,11 @@ async function getCalendarSlotsForDateByBookingStatus(
     return [...bookedSlots, ...adminSlots].sort((a, b) => a.startTime.localeCompare(b.startTime));
   }
 
+  if (bookingStatusMode === 'confirmed') {
+    const workingSlots = await getDefaultSlots(adminSlots, defaultWindow);
+    return [...workingSlots, ...bookedSlots].sort((a, b) => a.startTime.localeCompare(b.startTime));
+  }
+
   return getDefaultSlots([...bookedSlots, ...adminSlots], defaultWindow);
 }
 

@@ -19,7 +19,7 @@ export default function PhotographerLayout() {
   const dashboardSidebar = (pathname === '/photographer' || pathname === '/photographer/requests' || pathname === '/photographer/calendar'
     || pathname === '/photographer/services' || pathname === '/photographer/staff' || pathname === '/photographer/clients' || pathname === '/photographer/profile')
     && hasDashboardSidebar(width, fontScale);
-  const showBottomNav = isBottomNavVisible(pathname) && !dashboardSidebar;
+  const showBottomNav = pathname !== '/photographer/calendar-slots' && isBottomNavVisible(pathname) && !dashboardSidebar;
   const reduceMotion = useReducedMotionPreference();
 
   return (

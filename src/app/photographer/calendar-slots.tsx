@@ -1,11 +1,15 @@
-import { useBottomNavHeight } from '@/hooks/use-bottom-nav-height';
-import { useClientNavScroll as useNavScroll } from '@/hooks/use-client-nav-scroll';
 import { router, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useMemo, useState } from 'react';
+import { type ReactNode, useMemo, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Modal, Platform, Pressable, RefreshControl, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path } from 'react-native-svg';
+
+import { DashboardNavigation } from '@/components/admin-dashboard-navigation';
+import { formatScheduleDuration, getScheduleMinutes, getTimeMinutes, shiftScheduleDate } from '@/features/photographer/calendar-schedule';
+import { useAdminStudioSettings } from '@/hooks/use-admin-studio-settings';
+import { useNotificationUnreadCount } from '@/hooks/use-notification-unread-count';
+import { createDashboardStyles, hasDashboardSidebar } from '@/styles/admin-dashboard.styles';
 
 import { showAppAlert } from '@/components/app-alert';
 import { useAdminCalendarDay } from '@/hooks/use-admin-calendar';
@@ -27,30 +31,47 @@ type TimeSlotNotice = {
 };
 
 export default function PhotographerCalendarSlotsScreen() {
-  const navHeight = useBottomNavHeight('admin');
-  const navScroll = useNavScroll();
   const insets = useSafeAreaInsets();
   const { width, fontScale } = useWindowDimensions();
-  const compactCards = width / fontScale < 440;
-  const { date } = useLocalSearchParams<{ date?: string }>();
+  const desktop = hasDashboardSidebar(width, fontScale);
+  const wideTable = (desktop ? width - 290 : width) / fontScale >= 620;
+  const dashboard = useMemo(() => createDashboardStyles(width, fontScale), [width, fontScale]);
+  const { unreadCount } = useNotificationUnreadCount();
+  const { settings, refresh: refreshSettings } = useAdminStudioSettings();
+  const { date, mode } = useLocalSearchParams<{ date?: string; mode?: string }>();
+  const managing = mode === 'manage';
   const selectedDate = normalizeDateParam(date);
   const now = useStudioCalendarClock();
   const dayError = getCalendarDayValidationError(selectedDate, now);
   const [editingSlot, setEditingSlot] = useState<CalendarTimeSlot | null>(null);
   const [endTimeInput, setEndTimeInput] = useState('');
-  const [isManageModalVisible, setIsManageModalVisible] = useState(false);
+  const [draftStatus, setDraftStatus] = useState<{ date: string; status: 'available' | 'unavailable' }>();
+  const [isSavingDay, setIsSavingDay] = useState(false);
+  const [isSavingSlot, setIsSavingSlot] = useState(false);
+  const savingDay = useRef(false);
+  const savingSlot = useRef(false);
   const [isDeletingSlot, setIsDeletingSlot] = useState(false);
   const [isSlotModalVisible, setIsSlotModalVisible] = useState(false);
   const [pendingDeleteSlot, setPendingDeleteSlot] = useState<CalendarTimeSlot | null>(null);
   const { items: selectedSlots, error, isLoading, isRefreshing, refresh, reconcile: refreshSlots } = useAdminCalendarDay(selectedDate);
   const [startTimeInput, setStartTimeInput] = useState('');
   const [timeSlotNotice, setTimeSlotNotice] = useState<TimeSlotNotice | null>(null);
-  const bottomPadding = navHeight + insets.bottom + 24;
   const isSelectedDayClosed = selectedSlots.some(isFullDayUnavailableSlot);
   const visibleSlots = useMemo(
     () => selectedSlots.filter((slot) => !isFullDayUnavailableSlot(slot)),
     [selectedSlots],
   );
+
+  const status = draftStatus?.date === selectedDate ? draftStatus.status : isSelectedDayClosed ? 'unavailable' : 'available';
+  const scheduleMinutes = getScheduleMinutes(visibleSlots, isSelectedDayClosed);
+  const operatingMinutes = settings ? Math.max(0, getTimeMinutes(settings.workingEndTime) - getTimeMinutes(settings.workingStartTime)) : null;
+  const dayRoute = { pathname: '/photographer/calendar-slots', params: { date: selectedDate } } as const;
+  const dialogOpen = isSlotModalVisible || Boolean(pendingDeleteSlot) || Boolean(timeSlotNotice);
+
+  function backToSlots() {
+    setDraftStatus(undefined);
+    router.dismissTo(dayRoute);
+  }
 
   function canManageDay() {
     const message = getCalendarDayValidationError(selectedDate);
@@ -59,26 +80,36 @@ export default function PhotographerCalendarSlotsScreen() {
     return false;
   }
 
-  async function updateDayAvailability(status: 'available' | 'unavailable') {
+  function chooseStatus(nextStatus: 'available' | 'unavailable') {
+    if (canManageDay()) setDraftStatus({ date: selectedDate, status: nextStatus });
+  }
+
+  async function saveDateSettings() {
+    if (savingDay.current || isLoading || error) return;
+    if ((status === 'unavailable') === isSelectedDayClosed) {
+      backToSlots();
+      return;
+    }
     if (!canManageDay()) return;
-    if (status === 'unavailable' && isSelectedDayClosed) {
-      return;
+
+    savingDay.current = true;
+    setIsSavingDay(true);
+    try {
+      const result = status === 'unavailable'
+        ? await markCalendarDayUnavailable(selectedDate)
+        : await reopenCalendarDay(selectedDate);
+      if (!result.success) {
+        showAppAlert(status === 'unavailable' ? 'Day not closed' : 'Day not reopened', result.message ?? 'Please try again.');
+        return;
+      }
+      await refreshSlots();
+      backToSlots();
+    } catch {
+      showAppAlert('Date settings not saved', 'Could not update the schedule. Please try again.');
+    } finally {
+      savingDay.current = false;
+      setIsSavingDay(false);
     }
-
-    if (status === 'available' && !isSelectedDayClosed) {
-      return;
-    }
-
-    const result = status === 'unavailable'
-      ? await markCalendarDayUnavailable(selectedDate)
-      : await reopenCalendarDay(selectedDate);
-
-    if (!result.success) {
-      showAppAlert(status === 'unavailable' ? 'Day not closed' : 'Day not reopened', result.message ?? 'Please try again.');
-      return;
-    }
-
-    await refreshSlots();
   }
 
   function openAddSlotModal() {
@@ -114,7 +145,7 @@ export default function PhotographerCalendarSlotsScreen() {
   }
 
   async function saveSlotFromModal() {
-    if (!canManageDay()) return;
+    if (savingSlot.current || !canManageDay()) return;
     const parsedStart = parseTimeInput(startTimeInput);
     const parsedEnd = parseTimeInput(endTimeInput);
 
@@ -140,27 +171,36 @@ export default function PhotographerCalendarSlotsScreen() {
       return;
     }
 
-    const result = await saveCalendarSlot({
-      date: selectedDate,
-      endTime: parsedEnd,
-      slotId: editingSlot?.id,
-      startTime: parsedStart,
-      status: editingSlot?.status === 'unavailable' ? 'unavailable' : 'available',
-    });
-
-    if (!result.success) {
-      setTimeSlotNotice({
-        message: result.message ?? 'Please try again.',
-        title: 'Slot not saved',
+    savingSlot.current = true;
+    setIsSavingSlot(true);
+    try {
+      const result = await saveCalendarSlot({
+        date: selectedDate,
+        endTime: parsedEnd,
+        slotId: editingSlot?.id,
+        startTime: parsedStart,
+        status: editingSlot?.status === 'unavailable' ? 'unavailable' : 'available',
       });
-      return;
-    }
 
-    setIsSlotModalVisible(false);
-    setEditingSlot(null);
-    setStartTimeInput('');
-    setEndTimeInput('');
-    await refreshSlots();
+      if (!result.success) {
+        setTimeSlotNotice({
+          message: result.message ?? 'Please try again.',
+          title: 'Slot not saved',
+        });
+        return;
+      }
+
+      setIsSlotModalVisible(false);
+      setEditingSlot(null);
+      setStartTimeInput('');
+      setEndTimeInput('');
+      await refreshSlots();
+    } catch {
+      setTimeSlotNotice({ title: 'Slot not saved', message: 'Could not update the schedule. Please try again.' });
+    } finally {
+      savingSlot.current = false;
+      setIsSavingSlot(false);
+    }
   }
 
   function openDeleteSlotModal(slot: CalendarTimeSlot) {
@@ -203,240 +243,171 @@ export default function PhotographerCalendarSlotsScreen() {
     await refreshSlots();
   }
 
+  const tableSlots = managing ? visibleSlots : isSelectedDayClosed
+    ? selectedSlots.filter((slot) => slot.status !== 'available')
+    : visibleSlots;
+  const scheduleLoading = isLoading && !tableSlots.length;
+  const canEditDate = !dayError && !isLoading && !error;
+  const statusLocked = !canEditDate || isSavingDay;
+
   return (
-    <View style={styles.container}>
+    <DashboardNavigation active="calendar" desktop={desktop} notifications={unreadCount} styles={dashboard}>
       <StatusBar style="dark" />
       <ScrollView
-        {...navScroll}
-        alwaysBounceVertical
-        contentContainerStyle={[styles.timeSlotFigmaContent, { paddingBottom: bottomPadding, paddingTop: insets.top + 4 }]}
-        refreshControl={<RefreshControl refreshing={isRefreshing} onRefresh={() => { void refresh(); }} />}
+        style={styles.screen}
+        contentContainerStyle={[styles.content, desktop && styles.contentDesktop, { paddingBottom: insets.bottom + 28 }]}
+        refreshControl={<RefreshControl refreshing={isRefreshing} onRefresh={() => { void refresh(); void refreshSettings(); }} />}
         showsVerticalScrollIndicator={false}>
-        <View style={styles.figmaDateHeaderRow}>
-          <Pressable
-            accessibilityLabel="Back to calendar"
-            accessibilityRole="button"
-            hitSlop={12}
-            onPress={() => router.back()}
-            style={({ pressed }) => [styles.figmaBackButton, pressed && { opacity: 0.72 }]}>
-            <BackIcon />
+        <Pressable accessibilityRole="link" disabled={isSavingDay}
+          onPress={managing ? backToSlots : () => router.dismissTo('/photographer/calendar')} style={styles.backLink}>
+          <BackIcon color={adminColors.blue} />
+          <Text style={styles.linkText}>{managing ? 'Back to Time Slots' : 'Back to Calendar'}</Text>
+        </Pressable>
+        <View style={styles.sectionHeading}>
+          <View style={styles.headingCopy}>
+            <Text accessibilityRole="header" style={styles.title}>{managing ? 'Manage Date' : 'Time Slots'}</Text>
+            <Text style={styles.subtitle}>{managing ? 'Manage studio availability and scheduled time slots.' : 'Manage your daily schedule.'}</Text>
+          </View>
+          {!managing && (
+            <Pressable accessibilityRole="button" accessibilityLabel="Edit Schedule" disabled={!canEditDate}
+              style={({ pressed }) => [styles.primaryButton, !canEditDate && styles.disabled, pressed && styles.pressed]}
+              onPress={() => {
+                if (canManageDay() && !isLoading && !error) {
+                  router.push({ ...dayRoute, params: { date: selectedDate, mode: 'manage' } });
+                }
+              }}>
+              <PencilIcon />
+              <Text style={styles.primaryText}>Edit Schedule</Text>
+            </Pressable>
+          )}
+        </View>
+        {dayError ? <Text style={styles.subtitle}>{dayError}</Text> : null}
+        {error ? <View style={[styles.panel, styles.sectionHeading]}>
+          <Text accessibilityRole="alert" style={[styles.subtitle, styles.headingCopy]}>{error}</Text>
+          <Pressable accessibilityRole="button" onPress={() => { void refresh(); }} style={styles.secondaryButton}>
+            <Text style={styles.linkText}>Retry schedule</Text>
           </Pressable>
-          <View style={styles.figmaDatePill}>
-            <CalendarIcon />
-            <Text style={styles.figmaDatePillText}>{formatFigmaDate(selectedDate)}</Text>
-          </View>
-        </View>
-
-        <View style={styles.figmaSlotLegend}>
-          <View style={styles.figmaLegendItem}>
-            <View style={[styles.figmaLegendDot, styles.figmaAvailableDot]} />
-            <Text style={styles.figmaLegendText}>Available</Text>
-          </View>
-          <View style={styles.figmaLegendItem}>
-            <View style={[styles.figmaLegendDot, styles.figmaBookedDot]} />
-            <Text style={styles.figmaLegendText}>Booked</Text>
-          </View>
-        </View>
-
-        <View style={styles.figmaTimeSlotHeader}>
-          <Text style={styles.figmaTimeSlotTitle}>Time Slots</Text>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Manage time slots"
-            disabled={isLoading || Boolean(error) || Boolean(dayError)}
-            onPress={() => { if (canManageDay()) setIsManageModalVisible(true); }}
-            style={({ pressed }) => [styles.figmaEditButton, dayError && { opacity: 0.45 }, pressed && { opacity: 0.82 }]}>
-            <PencilIcon />
-            <Text style={styles.figmaEditButtonText}>Edit</Text>
-          </Pressable>
-        </View>
-
-        {dayError ? <Text accessibilityLiveRegion="polite" style={styles.adminPageSubtitle}>{dayError}</Text> : null}
-
-        {isLoading || error ? (
-          <Text accessibilityLiveRegion="polite" style={styles.adminPageSubtitle}>
-            {error ?? 'Loading time slots...'}
-          </Text>
-        ) : null}
-
-        <View style={styles.figmaTimeSlotList}>
-          {isSelectedDayClosed ? (
-            <View style={styles.figmaSlotCard}>
-              <View style={[styles.figmaSlotCardTop, compactCards && styles.slotCardCompact]}>
-                <View style={[styles.slotIdentity, compactCards && styles.slotIdentityCompact]}>
-                  <ClockIcon />
-                  <View style={styles.figmaSlotCopy}>
-                    <Text style={styles.figmaSlotTime}>Unavailable</Text>
-                    <Text style={styles.figmaSlotDuration}>Full day</Text>
-                  </View>
+        </View> : null}
+        {managing ? (
+          <View style={styles.panel}>
+            <Text accessibilityRole="header" style={styles.sectionTitle}>Date Settings</Text>
+            <View style={[styles.settingsFields, wideTable && styles.settingsFieldsWide]}>
+              <View style={[styles.settingsField, wideTable && styles.settingsFieldWide]}>
+                <Text style={styles.fieldLabel}>Date</Text>
+                <View style={styles.dateField}>
+                  <Text style={styles.dateText}>{formatFigmaDate(selectedDate)}</Text>
+                  <CalendarIcon />
                 </View>
-                <View style={[styles.figmaStatusPill, styles.unavailableSlotPill]}>
-                    <View style={[styles.figmaStatusPillDot, styles.figmaUnavailableDot]} />
-                  <Text style={[styles.figmaStatusPillText, styles.unavailableSlotPillText]}>Unavailable</Text>
+              </View>
+              <View style={[styles.settingsField, wideTable && styles.settingsFieldWide]}>
+                <Text style={styles.fieldLabel}>Status</Text>
+                <View accessibilityRole="radiogroup" style={styles.statusOptions}>
+                  <AvailabilityOption active={status === 'available'} disabled={statusLocked} label="Available"
+                    onPress={() => chooseStatus('available')} tone="available" />
+                  <AvailabilityOption active={status === 'unavailable'} disabled={statusLocked} label="Unavailable"
+                    onPress={() => chooseStatus('unavailable')} tone="unavailable" />
                 </View>
               </View>
             </View>
-          ) : visibleSlots.length ? (
-            visibleSlots.map((slot) => (
-              <View key={slot.id} style={styles.figmaSlotCard}>
-                <View style={[styles.figmaSlotCardTop, compactCards && styles.slotCardCompact]}>
-                  <View style={[styles.slotIdentity, compactCards && styles.slotIdentityCompact]}>
-                    <ClockIcon />
-                    <View style={styles.figmaSlotCopy}>
-                      <Text style={styles.figmaSlotTime}>{formatCompactSlotTimeRange(slot)}</Text>
-                      <Text style={styles.figmaSlotDuration}>{formatSlotDuration(slot)}</Text>
-                    </View>
-                  </View>
-                  <View style={[styles.figmaStatusPill, getSlotStatusPillStyle(slot.status)]}>
-                    <View style={[styles.figmaStatusPillDot, getSlotStatusDotStyle(slot.status)]} />
-                    <Text style={[styles.figmaStatusPillText, getSlotStatusTextStyle(slot.status)]}>{formatShortSlotStatus(slot)}</Text>
-                  </View>
-                </View>
-                {slot.status === 'booked' ? (
-                  <View style={styles.figmaBookedInfoBox}>
-                    <Text style={styles.figmaBookedClient}>{slot.clientName ?? 'Client'}</Text>
-                    <Text style={styles.figmaBookedPackage}>Booked session</Text>
-                  </View>
-                ) : null}
-              </View>
-            ))
-          ) : !isLoading && !error ? (
-            <View style={styles.figmaSlotCard}>
-              <View style={styles.figmaSlotCardTop}>
-                <ClockIcon />
-                <View style={styles.figmaSlotCopy}>
-                  <Text style={styles.figmaSlotTime}>No time slots</Text>
-                  <Text style={styles.figmaSlotDuration}>{dayError ? 'Past dates are view only' : 'Use Edit to add time'}</Text>
-                </View>
-              </View>
-            </View>
-          ) : null}
-        </View>
-      </ScrollView>
-
-      <Modal
-        animationType="fade"
-        onRequestClose={() => {
-          setIsManageModalVisible(false);
-          setIsSlotModalVisible(false);
-          setPendingDeleteSlot(null);
-          setTimeSlotNotice(null);
-        }}
-        transparent
-        visible={isManageModalVisible}>
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.manageDateScreen}>
-          <StatusBar style="dark" />
-          <ScrollView
-            accessibilityElementsHidden={isSlotModalVisible || Boolean(pendingDeleteSlot) || Boolean(timeSlotNotice)}
-            bounces={false}
-            contentContainerStyle={[styles.manageDateContent, { paddingBottom: bottomPadding, paddingTop: insets.top + 4 }]}
-            importantForAccessibility={isSlotModalVisible || pendingDeleteSlot || timeSlotNotice ? 'no-hide-descendants' : 'auto'}
-            showsVerticalScrollIndicator={false}>
-            <View style={styles.manageDateHeader}>
-              <Pressable
-                accessibilityLabel="Close manage date"
-                accessibilityRole="button"
-                hitSlop={12}
-                onPress={() => {
-                  setIsManageModalVisible(false);
-                  setIsSlotModalVisible(false);
-                  setPendingDeleteSlot(null);
-                  setTimeSlotNotice(null);
-                }}
-                style={({ pressed }) => [styles.manageDateBackButton, pressed && { opacity: 0.72 }]}>
+          </View>
+        ) : (
+          <View style={styles.summarySection}>
+            <View style={[styles.panel, styles.dateNavigation]}>
+              <Pressable accessibilityRole="button" accessibilityLabel="Previous date" style={styles.iconButton}
+                onPress={() => router.setParams({ date: shiftScheduleDate(selectedDate, -1) })}>
                 <BackIcon />
               </Pressable>
-              <Text style={styles.manageDateTitle}>Manage Date</Text>
-            </View>
-
-            <View style={styles.manageDateCard}>
-              <Text style={styles.manageDateLabel}>Date</Text>
-              <View style={styles.manageDateInput}>
-                <Text style={styles.manageDateInputText}>{formatFigmaDate(selectedDate)}</Text>
+              <View style={styles.selectedDate}>
                 <CalendarIcon />
+                <Text style={styles.dateText}>{formatFigmaDate(selectedDate)}</Text>
               </View>
-
-              <Text style={styles.manageDateSectionLabel}>Status</Text>
-              <View style={styles.manageStatusOptions}>
-                <AvailabilityOption
-                  active={!isSelectedDayClosed}
-                  disabled={Boolean(dayError)}
-                  label="Available"
-                  onPress={() => updateDayAvailability('available')}
-                  tone="available"
-                />
-                <AvailabilityOption
-                  active={isSelectedDayClosed}
-                  disabled={Boolean(dayError)}
-                  label="Unavailable"
-                  onPress={() => updateDayAvailability('unavailable')}
-                  tone="unavailable"
-                />
-              </View>
-
-              <View style={styles.manageTimeSlotsHeader}>
-                <Text style={styles.manageDateSectionLabel}>Time Slots</Text>
-                <Pressable
-                  accessibilityRole="button"
-                  disabled={isSelectedDayClosed || Boolean(dayError)}
-                  onPress={openAddSlotModal}
-                  style={({ pressed }) => [
-                    styles.manageAddTimeButton,
-                    (isSelectedDayClosed || dayError) && styles.disabledAddTimeButton,
-                    pressed && !isSelectedDayClosed && { opacity: 0.84 },
-                  ]}>
-                  <Text style={styles.manageAddTimeText}>+ Add Time Slot</Text>
-                </Pressable>
-              </View>
-
-              <View style={styles.manageSlotList}>
-                {visibleSlots.length ? (
-                  visibleSlots.map((slot) => (
-                    <View key={slot.id} style={[styles.manageSlotCard, compactCards && styles.slotCardCompact]}>
-                      <View style={[styles.slotIdentity, compactCards && styles.slotIdentityCompact]}>
-                        <ManageClockIcon />
-                        <View style={styles.manageSlotCopy}>
-                          <Text style={styles.manageSlotTime}>{formatCompactSlotTimeRange(slot)}</Text>
-                          <View style={[styles.figmaStatusPill, getSlotStatusPillStyle(slot.status)]}>
-                            <View style={[styles.figmaStatusPillDot, getSlotStatusDotStyle(slot.status)]} />
-                            <Text style={[styles.figmaStatusPillText, getSlotStatusTextStyle(slot.status)]}>{formatShortSlotStatus(slot)}</Text>
-                          </View>
-                        </View>
-                      </View>
-                      <View style={styles.manageSlotActions}>
-                        <Pressable accessibilityLabel="Edit time slot" accessibilityRole="button" disabled={Boolean(dayError)} hitSlop={8} onPress={() => openEditSlotModal(slot)} style={({ pressed }) => [styles.manageSlotActionButton, dayError && { opacity: 0.45 }, pressed && { opacity: 0.72 }]}>
-                          <SmallPencilIcon />
-                        </Pressable>
-                        <Pressable accessibilityLabel="Delete time slot" accessibilityRole="button" disabled={Boolean(dayError)} hitSlop={8} onPress={() => openDeleteSlotModal(slot)} style={({ pressed }) => [styles.manageSlotActionButton, styles.manageSlotDeleteButton, dayError && { opacity: 0.45 }, pressed && { opacity: 0.72 }]}>
-                          <DeleteIcon />
-                        </Pressable>
-                      </View>
-                    </View>
-                  ))
-                ) : (
-                  <View style={styles.manageSlotCard}>
-                    <ManageClockIcon />
-                    <Text style={styles.manageSlotTime}>{isSelectedDayClosed ? 'Unavailable all day' : 'No time slots'}</Text>
-                  </View>
-                )}
-              </View>
-
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => {
-                  setIsManageModalVisible(false);
-                  setIsSlotModalVisible(false);
-                  setPendingDeleteSlot(null);
-                  setTimeSlotNotice(null);
-                }}
-                style={({ pressed }) => [styles.manageSaveButton, pressed && { opacity: 0.86 }]}>
-                <Text style={styles.manageSaveText}>Save</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel="Next date" style={styles.iconButton}
+                onPress={() => router.setParams({ date: shiftScheduleDate(selectedDate, 1) })}>
+                <View style={styles.nextArrow}><BackIcon /></View>
               </Pressable>
             </View>
-          </ScrollView>
-
+            <View style={styles.summaryCards}>
+              <ScheduleMetric label="Operating Hours" minutes={operatingMinutes} color={adminColors.ink} />
+              <ScheduleMetric label="Booked Hours" minutes={isLoading || error ? null : scheduleMinutes.booked} color={adminColors.blue} />
+              <ScheduleMetric label="Available Hours" minutes={isLoading || error ? null : scheduleMinutes.available} color={adminColors.green} caption="Open calendar windows. Capacity varies by service." />
+            </View>
+          </View>
+        )}
+        <View style={styles.tablePanel}>
+          <View style={styles.tableTitleBar}>
+            <Text accessibilityRole="header" style={styles.sectionTitle}>{managing ? 'Time Slots' : 'Daily Schedule'}</Text>
+            {managing && (
+              <Pressable accessibilityRole="button" disabled={statusLocked || isSelectedDayClosed || status === 'unavailable'}
+                style={({ pressed }) => [styles.primaryButton, (statusLocked || isSelectedDayClosed || status === 'unavailable') && styles.disabled, pressed && styles.pressed]}
+                onPress={openAddSlotModal}>
+                <Text style={styles.primaryText}>+ Add Time Slot</Text>
+              </Pressable>
+            )}
+          </View>
+          {wideTable && <View style={[styles.tableRow, styles.tableHeader]}>
+            <Text style={[styles.columnTime, styles.columnLabel]}>Time Slot</Text>
+            <Text style={[styles.columnDuration, styles.columnLabel]}>Duration</Text>
+            {!managing && <Text style={[styles.columnDetails, styles.columnLabel]}>Session / Booking Details</Text>}
+            <Text style={[styles.columnStatus, styles.columnLabel]}>Status</Text>
+            {managing && <Text style={[styles.columnActions, styles.columnLabel]}>Actions</Text>}
+          </View>}
+          {tableSlots.map((slot) => (
+            <View key={slot.id} style={[styles.tableRow, !wideTable && styles.tableRowCompact]}>
+              <TableCell wide={wideTable} label="Time Slot" column={styles.columnTime}>
+                <Text style={styles.slotTime}>{isFullDayUnavailableSlot(slot) ? 'All day' : formatCompactSlotTimeRange(slot)}</Text>
+              </TableCell>
+              <TableCell wide={wideTable} label="Duration" column={styles.columnDuration}>
+                <Text style={styles.cellText}>{isFullDayUnavailableSlot(slot) ? '—' : formatScheduleDuration(Math.max(0, getTimeMinutes(slot.endTime) - getTimeMinutes(slot.startTime)))}</Text>
+              </TableCell>
+              {!managing && <TableCell wide={wideTable} label="Session / Booking Details" column={styles.columnDetails}>
+                {slot.bookingId ? <Pressable accessibilityRole="link"
+                  onPress={() => router.push({ pathname: '/photographer/requests/[id]', params: { id: slot.bookingId! } })}>
+                  <Text style={styles.linkText}>{slot.clientName || 'View booking'}</Text>
+                  <Text style={styles.subtitle}>Confirmed booking</Text>
+                </Pressable> : <Text style={styles.cellText}>{slot.reason || '—'}</Text>}
+              </TableCell>}
+              <TableCell wide={wideTable} label="Status" column={styles.columnStatus}>
+                <View style={[styles.figmaStatusPill, getSlotStatusPillStyle(slot.status)]}>
+                  <View style={[styles.figmaStatusPillDot, getSlotStatusDotStyle(slot.status)]} />
+                  <Text style={[styles.figmaStatusPillText, getSlotStatusTextStyle(slot.status)]}>{formatShortSlotStatus(slot)}</Text>
+                </View>
+              </TableCell>
+              {managing && <TableCell wide={wideTable} label="Actions" column={styles.columnActions}>
+                <View style={styles.manageSlotActions}>
+                  <Pressable accessibilityLabel="Edit time slot" accessibilityRole="button" disabled={statusLocked}
+                    onPress={() => openEditSlotModal(slot)} style={[styles.iconButton, statusLocked && styles.disabled]}>
+                    <SmallPencilIcon />
+                  </Pressable>
+                  <Pressable accessibilityLabel="Delete time slot" accessibilityRole="button" disabled={statusLocked}
+                    onPress={() => openDeleteSlotModal(slot)} style={[styles.iconButton, styles.deleteButton, statusLocked && styles.disabled]}>
+                    <DeleteIcon />
+                  </Pressable>
+                </View>
+              </TableCell>}
+            </View>
+          ))}
+          {!tableSlots.length && !error && (
+            <Text style={styles.empty}>{scheduleLoading ? 'Loading time slots…' : isSelectedDayClosed ? 'Unavailable all day.' : 'No time slots or bookings for this date.'}</Text>
+          )}
+        </View>
+        {managing && <View style={styles.pageActions}>
+          <Text style={[styles.subtitle, styles.headingCopy]}>Time slot edits are saved in their dialogs.</Text>
+          <Pressable accessibilityRole="button" disabled={isSavingDay} onPress={backToSlots} style={styles.secondaryButton}>
+            <Text style={styles.secondaryText}>Cancel</Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" disabled={statusLocked} onPress={saveDateSettings}
+            style={[styles.primaryButton, statusLocked && styles.disabled]}>
+            <Text style={styles.primaryText}>{isSavingDay ? 'Saving…' : 'Save Changes'}</Text>
+          </Pressable>
+        </View>}
+      </ScrollView>
+      {managing && <Modal animationType="fade" transparent visible={dialogOpen} onRequestClose={() => {
+        if (isSavingSlot || isDeletingSlot) return;
+        if (timeSlotNotice) setTimeSlotNotice(null);
+        else if (pendingDeleteSlot) setPendingDeleteSlot(null);
+        else setIsSlotModalVisible(false);
+      }}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.dialogRoot}>
           {isSlotModalVisible ? (
             <View
               accessibilityElementsHidden={Boolean(pendingDeleteSlot) || Boolean(timeSlotNotice)}
@@ -450,7 +421,7 @@ export default function PhotographerCalendarSlotsScreen() {
                     accessibilityLabel="Close time slot form"
                     accessibilityRole="button"
                     hitSlop={10}
-                    onPress={() => setIsSlotModalVisible(false)}
+                    disabled={isSavingSlot} onPress={() => setIsSlotModalVisible(false)}
                     style={({ pressed }) => [styles.timeEntryCloseButton, pressed && { opacity: 0.72 }]}>
                     <CloseIcon />
                   </Pressable>
@@ -461,6 +432,7 @@ export default function PhotographerCalendarSlotsScreen() {
                     <Text style={[styles.formLabel, styles.timeEntryLabel]}>Start Time</Text>
                     <TextInput
                       accessibilityLabel="Start time"
+                      editable={!isSavingSlot}
                       autoCapitalize="characters"
                       autoCorrect={false}
                       onChangeText={setStartTimeInput}
@@ -485,11 +457,11 @@ export default function PhotographerCalendarSlotsScreen() {
                   </View>
                 </View>
                 <View style={styles.timeEntryActions}>
-                  <Pressable accessibilityRole="button" onPress={() => setIsSlotModalVisible(false)} style={({ pressed }) => [styles.timeEntryCancelButton, pressed && { opacity: 0.72 }]}>
+                  <Pressable accessibilityRole="button" disabled={isSavingSlot} onPress={() => setIsSlotModalVisible(false)} style={({ pressed }) => [styles.timeEntryCancelButton, pressed && { opacity: 0.72 }]}>
                     <Text style={styles.timeEntryCancelText}>Cancel</Text>
                   </Pressable>
-                  <Pressable accessibilityRole="button" disabled={Boolean(dayError)} onPress={saveSlotFromModal} style={({ pressed }) => [styles.timeEntrySubmitButton, dayError && { opacity: 0.45 }, pressed && { opacity: 0.82 }]}>
-                    <Text style={styles.timeEntrySubmitText}>{editingSlot ? 'Update' : 'Add'}</Text>
+                  <Pressable accessibilityRole="button" disabled={Boolean(dayError) || isSavingSlot} onPress={saveSlotFromModal} style={({ pressed }) => [styles.timeEntrySubmitButton, dayError && { opacity: 0.45 }, pressed && { opacity: 0.82 }]}>
+                    <Text style={styles.timeEntrySubmitText}>{isSavingSlot ? 'Saving…' : editingSlot ? 'Update' : 'Add'}</Text>
                   </Pressable>
                 </View>
               </ScrollView></View>
@@ -557,7 +529,26 @@ export default function PhotographerCalendarSlotsScreen() {
             </View>
           ) : null}
         </KeyboardAvoidingView>
-      </Modal>
+      </Modal>}
+    </DashboardNavigation>
+  );
+}
+
+function ScheduleMetric({ label, minutes, color, caption }: { label: string; minutes: number | null; color: string; caption?: string }) {
+  return (
+    <View style={[styles.panel, styles.metric]}>
+      <Text style={styles.fieldLabel}>{label}</Text>
+      <Text style={[styles.metricValue, { color }]}>{minutes === null ? '—' : formatScheduleDuration(minutes)}</Text>
+      {caption ? <Text style={styles.subtitle}>{caption}</Text> : null}
+    </View>
+  );
+}
+
+function TableCell({ wide, label, column, children }: { wide: boolean; label: string; column: { flex: number }; children: ReactNode }) {
+  return (
+    <View style={[styles.cell, wide ? column : styles.cellCompact]}>
+      {!wide && <Text style={styles.columnLabel}>{label}</Text>}
+      {children}
     </View>
   );
 }
@@ -640,30 +631,6 @@ function getCompactTimeParts(value: string) {
   };
 }
 
-function formatSlotDuration(slot: CalendarTimeSlot) {
-  const start = getTimeMinutes(slot.startTime);
-  const end = getTimeMinutes(slot.endTime);
-  const totalMinutes = Math.max(0, end - start);
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-
-  if (hours > 0 && minutes > 0) {
-    return `${hours}.${minutes === 30 ? '5' : String(minutes).padStart(2, '0')} hours`;
-  }
-
-  if (hours > 0) {
-    return `${hours} ${hours === 1 ? 'hour' : 'hours'}`;
-  }
-
-  return `${minutes} minutes`;
-}
-
-function getTimeMinutes(value: string) {
-  const [hour = '0', minute = '0'] = value.split(':');
-
-  return Number(hour) * 60 + Number(minute);
-}
-
 function isFullDayUnavailableSlot(slot: Pick<CalendarTimeSlot, 'endTime' | 'startTime' | 'status'>) {
   return slot.status === 'unavailable' && slot.startTime === '00:00:00' && slot.endTime === '23:59:00';
 }
@@ -732,10 +699,10 @@ function getSlotStatusDotStyle(status: CalendarTimeSlot['status']) {
   return styles.figmaAvailableDot;
 }
 
-function BackIcon() {
+function BackIcon({ color = adminColors.ink }: { color?: string } = {}) {
   return (
     <Svg width={22} height={22} viewBox="0 0 24 24" fill="none">
-      <Path d="M15 5L8 12L15 19" stroke={adminColors.ink} strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} />
+      <Path d="M15 5L8 12L15 19" stroke={color} strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} />
     </Svg>
   );
 }
@@ -748,30 +715,10 @@ function CalendarIcon() {
   );
 }
 
-function ClockIcon() {
-  return (
-    <Svg width={44} height={44} viewBox="0 0 48 48" fill="none">
-      <Circle cx={24} cy={24} r={24} fill={adminColors.blueSoft} />
-      <Circle cx={24} cy={24} r={11} stroke={adminColors.blue} strokeWidth={2.2} />
-      <Path d="M24 16.4V24L29.2 27" stroke={adminColors.blue} strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} />
-    </Svg>
-  );
-}
-
 function PencilIcon() {
   return (
     <Svg width={18} height={18} viewBox="0 0 24 24" fill="none">
       <Path d="M14.5 5.5L18.5 9.5M4.5 19.5L5.5 15.5L16.5 4.5C17.6 3.4 19.4 3.4 20.5 4.5C21.6 5.6 21.6 7.4 20.5 8.5L9.5 19.5L4.5 20.5V19.5Z" stroke={adminColors.surface} strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} />
-    </Svg>
-  );
-}
-
-function ManageClockIcon() {
-  return (
-    <Svg width={40} height={40} viewBox="0 0 40 40" fill="none">
-      <Circle cx={20} cy={20} r={20} fill={adminColors.blueSoft} />
-      <Circle cx={20} cy={20} r={9.2} stroke={adminColors.blue} strokeWidth={1.8} />
-      <Path d="M20 13.7V20L24.3 22.5" stroke={adminColors.blue} strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} />
     </Svg>
   );
 }

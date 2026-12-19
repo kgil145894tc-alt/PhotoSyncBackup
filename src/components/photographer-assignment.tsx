@@ -1,5 +1,5 @@
 import { useFocusEffect } from 'expo-router';
-import { useCallback, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { useMountedRef } from '@/hooks/use-mounted-ref';
@@ -8,7 +8,11 @@ import {
 } from '@/services/photographer-assignment';
 import { adminColors as colors } from '@/styles/admin-theme';
 
-export function PhotographerAssignment({ bookingId, detailed = false }: { bookingId: string; detailed?: boolean }) {
+export function PhotographerAssignment({ bookingId, detailed = false, renderLayout }: {
+  bookingId: string;
+  detailed?: boolean;
+  renderLayout?: (assignmentCard: ReactNode, photographerLabel: string) => ReactNode;
+}) {
   const mounted = useMountedRef();
   const request = useRef(0);
   const writing = useRef(false);
@@ -93,7 +97,9 @@ export function PhotographerAssignment({ bookingId, detailed = false }: { bookin
     </Pressable>
   ) : null;
 
-  return (
+  const photographerLabel = assigned?.display_name ?? (options ? 'Not Yet Assigned.'
+    : error ? 'Assignment unavailable' : 'Loading assignment…');
+  const assignmentCard = (
     <View style={[styles.card, detailed && styles.detailCard]}>
       <Text accessibilityRole="header" style={[styles.heading, detailed && styles.detailHeading]}>Photographer Assignment</Text>
       {detailed && assigned ? (
@@ -109,8 +115,7 @@ export function PhotographerAssignment({ bookingId, detailed = false }: { bookin
         </View>
       ) : (
         <>
-          <Text style={styles.body}>{assigned ? `${assigned.display_name} · Photographer` : options ? 'Not Yet Assigned.'
-            : error ? 'Assignment unavailable' : 'Loading assignment…'}</Text>
+          <Text style={styles.body}>{assigned ? `${assigned.display_name} · Photographer` : photographerLabel}</Text>
           {editAction}
         </>
       )}
@@ -151,6 +156,7 @@ export function PhotographerAssignment({ bookingId, detailed = false }: { bookin
       </View> : null}
     </View>
   );
+  return renderLayout ? renderLayout(assignmentCard, photographerLabel) : assignmentCard;
 }
 
 const styles = StyleSheet.create({

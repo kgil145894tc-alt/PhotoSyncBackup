@@ -427,6 +427,9 @@ function screenHarness(detail = {}, mounted = { current: true }, params = { id: 
       if (Array.isArray(node)) return node.forEach(visit);
       nodes.push(node);
       if (node.type?.name === 'ConfirmedRegularBooking') visit(node.type(node.props));
+      if (node.type === 'PhotographerAssignment' && node.props.renderLayout) {
+        visit(node.props.renderLayout(null, 'Saved photographer'));
+      }
       visit(node.props?.children);
     }
     visit(wrapper.type(wrapper.props));
@@ -457,6 +460,10 @@ test('Confirmed regular requests use the new details and retain booking actions'
   assert.equal(find('PhotographerAssignment').props.bookingId, 'b1');
   assert.equal(find('PhotographerAssignment').props.detailed, true);
   assert.ok(screen.texts().includes('Shoot Details'));
+  const detailsText = screen.texts();
+  const bookingNotes = detailsText.indexOf('Booking Notes');
+  assert.ok(bookingNotes >= 0);
+  assert.deepEqual(detailsText.slice(bookingNotes + 2, bookingNotes + 4), ['Assigned Photographer', 'Saved photographer']);
   assert.ok(screen.texts().includes('Confirmed'));
   assert.ok(screen.button('Mark Completed'));
 
