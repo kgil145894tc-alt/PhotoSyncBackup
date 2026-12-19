@@ -64,6 +64,7 @@ export function ClientThreadFrame({ children, onClose }: { children: ReactNode; 
       paddingLeft: insets.left + gutter, paddingRight: insets.right + launcher.right,
     }]}
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'} enabled={Platform.OS !== 'web'}>
+      <Pressable accessible={false} focusable={false} onPress={onClose} style={clientStyles.backdrop} />
       <View style={[clientStyles.panel, floating && clientStyles.panelWide]}>
         <View style={[clientStyles.header, floating && clientStyles.headerWide]}>
           <StudioAvatar />

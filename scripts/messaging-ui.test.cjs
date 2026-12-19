@@ -138,7 +138,19 @@ test('Client modal opens over the mounted page and closes without navigation', (
   assert.equal(tree.props.children[0], page);
   const frame = dialog.props.children;
   const frameTree = frame.type(frame.props);
-  h.byLabel(frameTree, 'Close conversation').props.onPress();
+  const [backdrop, panel] = frameTree.props.children;
+  assert.equal(backdrop.type, 'Pressable');
+  assert.equal(backdrop.props.focusable, false);
+  assert.equal(nodes(backdrop).includes(panel), false);
+  assert.equal(panel.props.onPress, undefined);
+  backdrop.props.onPress();
+
+  const closed = h.render(h.ClientMessagesProvider, props);
+  assert.equal(nodes(closed).some(node => node.type === 'Modal'), false);
+  closed.props.value();
+  const reopened = nodes(h.render(h.ClientMessagesProvider, props)).find(node => node.type === 'Modal');
+  const reopenedFrame = reopened.props.children;
+  h.byLabel(reopenedFrame.type(reopenedFrame.props), 'Close conversation').props.onPress();
   assert.equal(nodes(h.render(h.ClientMessagesProvider, props)).some(node => node.type === 'Modal'), false);
   assert.deepEqual(h.navigation, []);
 });

@@ -9,8 +9,9 @@ import { type PhotoSyncNotification } from '@/types/notifications';
 
 type InboxController = ReturnType<typeof useNotificationInbox>;
 
-export function NotificationInboxView({ inbox, role, onClose, onOpenBooking }: {
+export function NotificationInboxView({ inbox, role, onClose, onOpenBooking, embedded = false }: {
   inbox: InboxController;
+  embedded?: boolean;
   role: 'client' | 'admin';
   onClose: () => void;
   onOpenBooking: (bookingId: string) => void;
@@ -18,8 +19,8 @@ export function NotificationInboxView({ inbox, role, onClose, onOpenBooking }: {
   const insets = useSafeAreaInsets();
   return (
     <View style={styles.screen}>
-      <StatusBar style="light" />
-      <View style={[styles.header, { paddingTop: insets.top }]}>
+      {embedded ? null : <StatusBar style="light" />}
+      <View style={[styles.header, { paddingTop: embedded ? 0 : insets.top }]}>
         <View style={styles.headerInner}>
           <View style={styles.titleRow}>
             <Text style={styles.title}>Notifications</Text>
@@ -38,7 +39,7 @@ export function NotificationInboxView({ inbox, role, onClose, onOpenBooking }: {
       </View>
       <FlatList
         style={styles.list}
-        contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 28 }]}
+        contentContainerStyle={[styles.content, { paddingBottom: embedded ? 16 : insets.bottom + 28 }]}
         data={inbox.isLoading ? [] : inbox.items}
         keyExtractor={(item) => item.id}
         showsVerticalScrollIndicator={false}

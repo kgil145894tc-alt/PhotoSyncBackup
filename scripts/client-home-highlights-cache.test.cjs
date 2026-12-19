@@ -482,6 +482,7 @@ function homeHarness(cache, { width = 400, platform = 'web', fontScale = 1, mess
     '@/hooks/use-notification-unread-count': { useNotificationUnreadCount: () => ({ unreadCount: 2,
       error: 'Offline count', isRefreshing: false, refresh: async () => { notificationRetries++; } }) },
     '@/features/messaging/client-messaging-modal': { useOpenClientMessages: () => () => navigation.push('messages modal') },
+    '@/components/notification-overlay': { useNotificationBell: () => ({ onPress: () => navigation.push('notifications overlay') }) },
     '@/hooks/use-messaging': { useMessagingCapability: () => ({ enabled: messaging, role: 'client' }),
       useMessagingUnreadCount: () => 3 },
     '@/navigation/tab-navigation': homeTabs,
@@ -604,7 +605,7 @@ test('Home resolves current card slugs, preserves booking/bell navigation, and i
   assert.equal(home.navigation.length, 1);
   home.render().find((node) => node.type === 'Pressable' && textIn(nodesIn(node)).includes('Book a session')).props.onPress();
   home.render().find((node) => node.props.accessibilityLabel === 'Open notifications, 2 unread').props.onPress();
-  assert.deepEqual(home.navigation.slice(1), ['/services', '/notifications']);
+  assert.deepEqual(home.navigation.slice(1), ['/services', 'notifications overlay']);
   cache.setAccount(null);
   assert.equal(highlightCards(home.render()).length, 0);
 });

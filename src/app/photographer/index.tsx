@@ -11,6 +11,7 @@ import Svg, { Path, Rect } from 'react-native-svg';
 import { DashboardNavigation } from '@/components/admin-dashboard-navigation';
 import { createDashboardStyles, hasDashboardSidebar, type DashboardStyles } from '@/styles/admin-dashboard.styles';
 import { usePagedAdminBookings } from '@/hooks/use-paged-admin-bookings';
+import { useOpenNotifications } from '@/components/notification-overlay';
 import { useNotificationUnreadCount } from '@/hooks/use-notification-unread-count';
 import { formatBookingTimeRange, formatShortBookingDate } from '@/services/admin-bookings';
 import { photographerStyles as styles } from '@/styles/photographer.styles';
@@ -34,6 +35,7 @@ const APPOINTMENT_IMAGES = [
 ];
 
 export default function PhotographerDashboardScreen() {
+  const openNotifications = useOpenNotifications();
   const navHeight = useBottomNavHeight('admin');
   const navScroll = useNavScroll();
   const insets = useSafeAreaInsets();
@@ -86,8 +88,10 @@ export default function PhotographerDashboardScreen() {
               accessibilityRole="button"
               accessibilityLabel={`${stat.label}: ${stat.value}`}
               key={stat.label}
-              onPress={() => router.push(stat.icon === 'bell' ? '/photographer/notifications'
-                : stat.icon === 'request' ? '/photographer/requests' : '/photographer/calendar')}
+              onPress={() => {
+                if (stat.icon === 'bell') openNotifications();
+                else router.push(stat.icon === 'request' ? '/photographer/requests' : '/photographer/calendar');
+              }}
               style={({ pressed }) => [ui.stat, pressed && ui.pressed]}>
               <View style={[ui.statIcon, { backgroundColor: stat.tone === 'orange' ? '#FFEACC'
                 : stat.tone === 'red' ? '#F6EBEE' : '#DDF5FF' }]}>

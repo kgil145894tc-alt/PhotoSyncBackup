@@ -1,6 +1,12 @@
 import { StyleSheet } from 'react-native';
 
 export const notificationInboxStyles = StyleSheet.create({
+  overlay: { flex: 1, alignItems: 'flex-end', backgroundColor: 'rgba(8, 21, 38, 0.58)' },
+  backdrop: StyleSheet.absoluteFill,
+  panel: {
+    width: '100%', maxWidth: 424, height: 510, maxHeight: '100%', minHeight: 0,
+    flexShrink: 1, borderRadius: 24, overflow: 'hidden',
+  },
   screen: { flex: 1, backgroundColor: '#F4F6F9' },
   header: { backgroundColor: '#142C4C', borderBottomLeftRadius: 24, borderBottomRightRadius: 24 },
   headerInner: { width: '100%', maxWidth: 760, alignSelf: 'center', padding: 20, paddingBottom: 22, gap: 8 },

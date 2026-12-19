@@ -131,6 +131,7 @@ test('Each client tab shares one floating messages launcher and swaps bottom nav
     'react-native': { View: 'View', Platform: { OS: 'web' }, useWindowDimensions: () => ({ width, fontScale: 1 }) },
     '@/components/client-page-chrome': { ClientMessagesLauncher: 'ClientMessagesLauncher' },
     '@/features/messaging/client-messaging-modal': { ClientMessagesProvider: 'ClientMessagesProvider' },
+    '@/components/notification-overlay': { NotificationOverlayProvider: 'NotificationOverlayProvider' },
     '@/hooks/use-bottom-nav-height': { useBottomNavHeight: () => 85 },
     '@/components/bottom-nav': { BottomNav: 'BottomNav' },
     '@/components/client-nav-scroll-provider': { ClientNavScrollProvider: 'Provider' },
@@ -153,4 +154,51 @@ test('Each client tab shares one floating messages launcher and swaps bottom nav
   }
   pathname = '/messages';
   assert.ok(!nodes(ClientLayout()).some((node) => node.type === 'ClientMessagesLauncher'));
+});
+
+test('Notification overlay closes on its backdrop or booking action and leaves the originating page mounted', () => {
+  for (const role of ['client', 'admin']) {
+    let current = null;
+    const routes = [];
+    const page = jsx('View', { testID: 'existing-page' });
+    const { NotificationOverlayProvider } = load('src/components/notification-overlay.tsx', {
+      'react/jsx-runtime': { jsx, jsxs: jsx },
+      react: {
+        createContext: () => ({ Provider: 'Provider' }), useCallback: (callback) => callback,
+        useState: () => [current, (value) => { current = value; }],
+      },
+      'expo-router': { router: { push: (route) => routes.push(route) } },
+      'react-native': { Modal: 'Modal', Pressable: 'Pressable', View: 'View', Platform: { OS: 'web' },
+        useWindowDimensions: () => ({ width: 390, height: 600, fontScale: 1 }) },
+      'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
+      '@/components/notification-inbox-view': { NotificationInboxView: 'NotificationInboxView' },
+      '@/hooks/use-bottom-nav-height': { useBottomNavHeight: () => 84 },
+      '@/hooks/use-notification-inbox': { useNotificationInbox: () => ({}) },
+      '@/navigation/tab-navigation': navigation,
+      '@/styles/notification-inbox.styles': { notificationInboxStyles: {} },
+    });
+    const render = () => NotificationOverlayProvider({ role, children: page });
+    const open = () => {
+      render().props.value(66);
+      const tree = render();
+      assert.equal(tree.props.children[0], page);
+      const modal = tree.props.children[1];
+      assert.equal(modal.type, 'Modal');
+      const panel = modal.props.children;
+      return panel.type(panel.props);
+    };
+    const [backdrop, panel] = open().props.children;
+    assert.equal(backdrop.type, 'Pressable');
+    assert.equal(panel.props.onPress, undefined);
+    assert.equal(routes.length, 0);
+    backdrop.props.onPress();
+    assert.equal(render().props.children[1], null);
+
+    const inbox = open().props.children[1].props.children;
+    assert.equal(inbox.props.embedded, true);
+    inbox.props.onOpenBooking('booking-123');
+    assert.equal(render().props.children[1], null);
+    assert.equal(routes[0].pathname, role === 'client' ? '/book' : '/photographer/requests/[id]');
+    assert.equal(routes[0].params[role === 'client' ? 'bookingId' : 'id'], 'booking-123');
+  }
 });

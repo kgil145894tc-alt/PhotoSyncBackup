@@ -68,6 +68,7 @@ export const adminThreadStyles = StyleSheet.create({
 
 export const clientThreadStyles = StyleSheet.create({
   screen: { flex: 1, alignItems: 'flex-end', justifyContent: 'flex-end', backgroundColor: 'rgba(8, 21, 38, 0.58)' },
+  backdrop: StyleSheet.absoluteFill,
   panel: {
     width: '100%', maxWidth: 432, height: 540, maxHeight: '100%', minHeight: 0, flexShrink: 1,
     borderRadius: 22, overflow: 'hidden', backgroundColor: '#FFFFFF',

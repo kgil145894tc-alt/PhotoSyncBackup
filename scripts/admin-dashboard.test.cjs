@@ -42,6 +42,8 @@ function renderDashboard(snapshot, width = 375, routes = [], messagesEnabled = t
     '@/components/app-alert': {}, '@/services/auth': {},
     '@/hooks/use-admin-pending-count': { useAdminPendingCount: () => snapshot.counts?.pending ?? null },
     '@/hooks/use-mounted-ref': { useMountedRef: () => ({ current: true }) },
+    '@/components/notification-overlay': { useNotificationBell: () => ({ onPress: () => routes.push('notifications overlay') }),
+      useOpenNotifications: () => () => routes.push('notifications overlay') },
     '@/hooks/use-messaging': {
       useMessagingCapability: () => ({ enabled: messagesEnabled, role: 'admin' }),
       useMessagingUnreadCount: () => 12,
@@ -120,7 +122,7 @@ test('Frame 19 uses a desktop sidebar and preserves booking, calendar and accoun
   nodes.find(node => node.props?.accessibilityHint === 'Opens the appointment booking details.').props.onPress();
   assert.deepEqual(routes, ['clients', 'requests', 'calendar', 'services', 'staff', 'messages', 'profile',
     'notifications', 'messages', 'profile', 'requests', 'requests', 'calendar', 'notifications', 'requests/active-id']
-    .map(suffix => '/photographer/' + suffix));
+    .map(suffix => suffix === 'notifications' ? 'notifications overlay' : '/photographer/' + suffix));
   assert.ok(nodes.some(node => node.props?.accessibilityLabel === 'Logout'));
   assert.ok(nodes.some(node => node.props?.children === 'Dashboard'));
 });

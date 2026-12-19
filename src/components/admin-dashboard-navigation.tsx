@@ -6,6 +6,7 @@ import Svg, { Circle, Defs, LinearGradient, Path, Rect, Stop } from 'react-nativ
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { showAppAlert } from '@/components/app-alert';
+import { useNotificationBell } from '@/components/notification-overlay';
 import { LogoutConfirmationModal } from '@/components/logout-confirmation-modal';
 import { useAdminPendingCount } from '@/hooks/use-admin-pending-count';
 import { useMessagingCapability, useMessagingUnreadCount } from '@/hooks/use-messaging';
@@ -143,6 +144,7 @@ type DashboardNavigationProps = {
 
 export function DashboardNavigation({ active = 'home', children, desktop, notifications, styles }: DashboardNavigationProps) {
   const insets = useSafeAreaInsets();
+  const notificationBell = useNotificationBell();
   const capability = useMessagingCapability();
   const unread = useMessagingUnreadCount();
   const messages = capability.enabled && !capability.loading && !capability.error && capability.role === 'admin'
@@ -151,7 +153,7 @@ export function DashboardNavigation({ active = 'home', children, desktop, notifi
   function toolbarButton(icon: 'messages' | 'notifications', count: number | null) {
     return (
       <Pressable accessibilityRole="button" accessibilityLabel={'Open ' + icon + (count ? ', ' + count + ' unread' : '')}
-        onPress={() => router.push(icon === 'messages' ? '/photographer/messages' : '/photographer/notifications')}
+        {...(icon === 'notifications' ? notificationBell : { onPress: () => router.push('/photographer/messages') })}
         style={({ pressed }) => [styles.toolbarAction, pressed && styles.pressed]}>
         <NavigationIcon name={icon} color="#142C4C" />
         {count ? <View style={styles.badge}>

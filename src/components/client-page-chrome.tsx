@@ -1,9 +1,10 @@
 import { Image } from 'expo-image';
-import { Link, router } from 'expo-router';
+import { Link } from 'expo-router';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 
+import { useNotificationBell } from '@/components/notification-overlay';
 import { useOpenClientMessages } from '@/features/messaging/client-messaging-modal';
 import { useMessagingCapability, useMessagingUnreadCount } from '@/hooks/use-messaging';
 import { CLIENT_TAB_ITEMS, getClientMessagesLauncherPlacement, type ClientTabRoute } from '@/navigation/tab-navigation';
@@ -15,6 +16,7 @@ export function ClientPageHeader({ active, desktop, unreadNotificationCount }: {
   unreadNotificationCount: number | null;
 }) {
   const insets = useSafeAreaInsets();
+  const notificationBell = useNotificationBell();
   const unreadNotificationCountText = formatNotificationBadgeCount(unreadNotificationCount);
 
   return (
@@ -49,7 +51,7 @@ export function ClientPageHeader({ active, desktop, unreadNotificationCount }: {
         <Pressable
           accessibilityLabel={unreadNotificationCount === null ? 'Open notifications'
             : `Open notifications, ${unreadNotificationCount} unread`}
-          accessibilityRole="button" onPress={() => router.push('/notifications')} style={styles.iconButton}>
+          accessibilityRole="button" {...notificationBell} style={styles.iconButton}>
           <BellIcon color="#FFFFFF" size={desktop ? 32 : 27} />
           {unreadNotificationCountText ? <Text style={styles.badge}>{unreadNotificationCountText}</Text> : null}
         </Pressable>

@@ -1,6 +1,7 @@
 import { Stack, usePathname } from 'expo-router';
 import { Platform, View, useWindowDimensions } from 'react-native';
 
+import { NotificationOverlayProvider } from '@/components/notification-overlay';
 import { BottomNav } from '@/components/bottom-nav';
 import { ClientNavScrollProvider as NavScrollProvider } from '@/components/client-nav-scroll-provider';
 import { PushNotificationBootstrap } from '@/components/push-notification-bootstrap';
@@ -22,7 +23,7 @@ export default function PhotographerLayout() {
   const reduceMotion = useReducedMotionPreference();
 
   return (
-    <NavScrollProvider><View style={bottomNavStyles.appShell}>
+    <NavScrollProvider><NotificationOverlayProvider role="admin"><View style={bottomNavStyles.appShell}>
       <PushNotificationBootstrap />
       <Stack
         screenOptions={({ route }) => getScreenMotionOptions(route.name, 'photographer', reduceMotion, Platform.OS)}
@@ -30,7 +31,7 @@ export default function PhotographerLayout() {
           enabled={!reduceMotion && isMainTabScreen(route.name, 'photographer')}>{children}</TabScreenMotion>}
       />
       {showBottomNav ? <AdminNavigation /> : null}
-    </View></NavScrollProvider>
+    </View></NotificationOverlayProvider></NavScrollProvider>
   );
 }
 
