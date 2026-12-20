@@ -15,7 +15,6 @@ export function createAdminServicesStyles(width: number, desktop: boolean) {
     list: { flex: 1, backgroundColor: '#F1F4FD' },
     content: { paddingRight: desktop ? px(46) : 16 },
     intro: { alignItems: 'flex-start' },
-    teamLink: { minHeight: desktop ? px(34) : 44, justifyContent: 'center' },
     label,
     addButton: {
       backgroundColor: '#0F6FE4', minWidth: desktop ? px(158) : 132, minHeight: Math.max(44, px(48)),

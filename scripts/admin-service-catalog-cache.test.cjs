@@ -482,24 +482,20 @@ test('Photographer eligibility opens inside the selected regular service', () =>
     node.type === 'ServicePhotographerSettings' && node.props.serviceId === service.id));
 });
 
-test('Services keeps the Add Service action and links to the existing Event Team editor on desktop and mobile', () => {
+test('Services shows Add Service without the Event Team shortcut on desktop and mobile', () => {
   for (const width of [375, 1920]) {
     const harness = screenHarness(ready(), {}, width);
     const { nodes } = harness.render();
     const shell = nodes.find(node => node.type === 'DashboardNavigation');
     assert.equal(shell.props.active, 'services');
     assert.equal(shell.props.desktop, width === 1920);
-    const shortcut = nodes.find(node => node.props?.accessibilityRole === 'link');
-    assert.equal(shortcut.props.children.props.children, 'Manage Event Teams');
-    shortcut.props.onPress();
-    assert.equal(harness.routes[0].pathname, '/photographer/staff');
-    assert.equal(harness.routes[0].params.tab, 'event-team');
+    assert.doesNotMatch(text(nodes), /Manage Event Teams/);
     nodes.find(node => node.props?.accessibilityLabel === 'Add service category').props.onPress();
     const add = harness.render().nodes;
     assert.equal(add.find(node => node.type === 'DashboardNavigation').props.active, 'services');
     assert.equal(add.some(node => node.type === 'Modal' || node.type === 'FlatList'), false);
     assert.match(text(add), /Back to Services.*Add New Service/);
-    assert.equal(harness.routes.length, 1);
+    assert.equal(harness.routes.length, 0);
     const inputList = add.find(node => node.type === 'ScrollView');
     const formActions = add.find(node => node.type?.name === 'FormActions');
     assert.ok(inputList);

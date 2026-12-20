@@ -1,6 +1,5 @@
 import { useBottomNavHeight } from '@/hooks/use-bottom-nav-height';
 import { useClientNavScroll as useNavScroll } from '@/hooks/use-client-nav-scroll';
-import { router } from 'expo-router';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { StatusBar } from 'expo-status-bar';
@@ -200,11 +199,6 @@ function PhotographerServicesContent({ catalog }: { catalog: ReturnType<typeof u
             </View>) : (<View style={ui.intro}>
               <Text accessibilityRole="header" style={dashboard.title}>Services</Text>
               <Text style={dashboard.subtitle}>Manage your service categories and packages.</Text>
-              <Pressable accessibilityRole="link"
-                onPress={() => router.push({ pathname: '/photographer/staff', params: { tab: 'event-team' } })}
-                style={({ pressed }) => [ui.teamLink, pressed && ui.pressed]}>
-                <Text style={ui.label}>Manage Event Teams</Text>
-              </Pressable>
               <Pressable
                 accessibilityLabel="Add service category"
                 accessibilityRole="button"
