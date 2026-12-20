@@ -113,7 +113,7 @@ test('Badge reuses the newest studio-wide server count without fetching, then cl
 
 
 test('Client Management renders loading, errors, empty search, and server pagination', () => {
-  const props = { revision: 0, onTotal: () => {}, onImport: () => {} };
+  const props = { revision: 0, onTotal: () => {} };
   let state;
   let updates;
   let cursor;
@@ -130,6 +130,7 @@ test('Client Management renders loading, errors, empty search, and server pagina
       useWindowDimensions: () => ({ width: 1440, fontScale: 1 }), StyleSheet: { create: (value) => value } },
     'react/jsx-runtime': { jsx, jsxs: jsx },
     'react-native-svg': {},
+    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
     '@/styles/admin-clients.styles': { adminClientStyles: {} },
     '@/hooks/use-mounted-ref': {},
     '@/services/client-directory': { clientDirectoryPageSize: 50,
@@ -146,7 +147,10 @@ test('Client Management renders loading, errors, empty search, and server pagina
   };
   const key = (term) => JSON.stringify([0, 0, 0, term]);
   const hasText = (tree, value) => tree.some((node) => node.props?.children === value);
-  assert.ok(hasText(render({}), 'Loading clients…'));
+  const loading = render({});
+  assert.ok(hasText(loading, 'Loading clients…'));
+  assert.ok(loading.some(node => node.props?.accessibilityLabel === 'Search clients'));
+  assert.equal(hasText(loading, 'Import Clients'), false);
   const error = render({ 3: { key: key(''), error: 'Could not load client records.' } });
   assert.ok(hasText(error, 'Could not load client records.'));
   assert.ok(error.some(node => node.props?.label === 'Try again'));
@@ -173,7 +177,7 @@ test('Client Management renders loading, errors, empty search, and server pagina
   const expanded = (record, edit = false) => render({ [edit ? 4 : 5]: record.source + record.id, 3: { key: key(''),
     data: { total: 1, filteredTotal: 1, page: 0, rows: [record] } } });
   const profile = expanded({ source: 'profile', id: 'client-1', account_status: 'registered' });
-  assert.ok(profile.some((node) => node.type?.name === 'RegisteredClientDetails'));
+  assert.ok(profile.some((node) => node.type?.name === 'ClientProfileOverlay'));
   assert.ok(!profile.some((node) => node.type?.name === 'ContactEditor'));
   const historical = expanded({ source: 'contact', id: 'contact-1', account_status: 'no_account' }, true);
   assert.ok(historical.some((node) => node.type?.name === 'ContactEditor'));

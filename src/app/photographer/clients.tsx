@@ -29,7 +29,6 @@ export default function PhotographerClientsScreen() {
   const navHeight = useBottomNavHeight('admin');
   const mounted = useMountedRef();
   const navScroll = useClientNavScroll();
-  const scrollView = useRef<ScrollView>(null);
   const { width, fontScale } = useWindowDimensions();
   const desktop = hasDashboardSidebar(width, fontScale);
   const wide = width / fontScale >= 900;
@@ -89,7 +88,7 @@ export default function PhotographerClientsScreen() {
   return (
     <DashboardNavigation desktop={desktop} active="clients" notifications={unreadCount} styles={dashboard}>
       <StatusBar style="dark" />
-      <ScrollView ref={scrollView} style={ui.screen} {...navScroll} keyboardShouldPersistTaps="handled"
+      <ScrollView style={ui.screen} {...navScroll} keyboardShouldPersistTaps="handled"
         contentContainerStyle={[dashboard.content, ui.content, { paddingBottom: (desktop ? 0 : navHeight) + insets.bottom + 24 }]}>
         <View>
           <Text accessibilityRole="header" style={dashboard.title}>Client Management</Text>
@@ -169,7 +168,7 @@ export default function PhotographerClientsScreen() {
         {error ? <Text accessibilityRole="alert" style={[styles.listMeta, clientStyles.error]}>{error}</Text> : null}
         </View>
 
-        <ClientDirectory revision={directoryRevision} onImport={() => scrollView.current?.scrollTo({ y: 0, animated: true })} />
+        <ClientDirectory revision={directoryRevision} />
       </ScrollView>
     </DashboardNavigation>
   );

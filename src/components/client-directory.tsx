@@ -15,8 +15,8 @@ import { serviceFormStyles as form } from '@/styles/service-form.styles';
 const accountStatus = { registered: 'Registered', no_account: 'No account', unlinked: 'Account verification pending' };
 const dateFormat = new Intl.DateTimeFormat('en-PH', { dateStyle: 'medium', timeZone: 'Asia/Manila' });
 
-export function ClientDirectory({ revision, onTotal, onImport }: {
-  revision: number; onTotal?: (total: number) => void; onImport: () => void;
+export function ClientDirectory({ revision, onTotal }: {
+  revision: number; onTotal?: (total: number) => void;
 }) {
   const [search, setSearch] = useState('');
   const [selection, setSelection] = useState({ index: 0, revision });
@@ -73,16 +73,11 @@ export function ClientDirectory({ revision, onTotal, onImport }: {
   return (
     <View style={{ gap: 16 }}>
       <View style={ui.searchCard}>
-        <View style={ui.searchRow}>
-          <View style={ui.searchBox}>
-            <DirectoryIcon name="search" />
-            <TextInput accessibilityLabel="Search clients" placeholder={table ? "Search clients by name, email, or username..." : "Search clients..."} maxLength={254}
-              placeholderTextColor="#4C5E76" autoCapitalize="none" autoCorrect={false} value={search} style={ui.search}
-              onChangeText={(value) => { setSearch(value); goTo(0); }} />
-          </View>
-          <Pressable accessibilityRole="button" style={[ui.pill, ui.view]} onPress={onImport}>
-            <Text style={ui.actionText}>Import Clients</Text>
-          </Pressable>
+        <View style={ui.searchBox}>
+          <DirectoryIcon name="search" />
+          <TextInput accessibilityLabel="Search clients" placeholder={table ? "Search clients by name, email, or username..." : "Search clients..."} maxLength={254}
+            placeholderTextColor="#4C5E76" autoCapitalize="none" autoCorrect={false} value={search} style={ui.search}
+            onChangeText={(value) => { setSearch(value); goTo(0); }} />
         </View>
       </View>
       <View style={ui.card}>
