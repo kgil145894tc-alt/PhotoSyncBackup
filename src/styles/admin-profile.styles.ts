@@ -23,6 +23,8 @@ export const adminProfileStyles = StyleSheet.create({
   },
   compactAvatar: { width: 68, height: 68 },
   logo: { width: '82%', height: '82%' },
+  profilePhoto: { width: '100%', height: '100%', borderRadius: 18 },
+  cameraPressed: { opacity: 0.65 },
   camera: {
     position: 'absolute', right: -7, bottom: -5, width: 32, height: 32, borderRadius: 16,
     alignItems: 'center', justifyContent: 'center', backgroundColor: '#344F70',

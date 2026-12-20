@@ -1,12 +1,15 @@
 import { useBottomNavHeight } from '@/hooks/use-bottom-nav-height';
 import { useClientNavScroll as useNavScroll } from '@/hooks/use-client-nav-scroll';
+import { useClientProfile } from '@/hooks/use-client-profile';
 import { useAdminStudioSettings } from '@/hooks/use-admin-studio-settings';
 import { useMountedRef } from '@/hooks/use-mounted-ref';
 import { Image } from "expo-image";
+import * as ImagePicker from "expo-image-picker";
 import { StatusBar } from "expo-status-bar";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   Modal,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -28,6 +31,7 @@ import {
   parseWorkingTimeInput,
   type StudioSettings,
 } from "@/services/studio-settings";
+import { saveMyProfileAvatar, uploadProfileAvatar } from '@/services/profile';
 import { photographerStyles as styles } from "@/styles/photographer.styles";
 
 type StudioSettingsNotice = {
@@ -54,6 +58,10 @@ export default function PhotographerProfileScreen() {
 function PhotographerProfileContent({ studio }: { studio: ReturnType<typeof useAdminStudioSettings> }) {
   const { settings: savedSettings, error, isLoading, isRefreshing, isSaving, refresh, save } = studio;
   const mounted = useMountedRef();
+  const profile = useClientProfile();
+  const photoPending = useRef(false);
+  const [isChangingPhoto, setIsChangingPhoto] = useState(false);
+  const [savedAvatarUrl, setSavedAvatarUrl] = useState<string | null>(null);
   const navHeight = useBottomNavHeight('admin');
   const navScroll = useNavScroll();
   const insets = useSafeAreaInsets();
@@ -76,6 +84,53 @@ function PhotographerProfileContent({ studio }: { studio: ReturnType<typeof useA
   };
   const canEdit = Boolean(savedSettings && studio.accountId && !isSaving);
   const bottomPadding = (desktop ? 0 : navHeight) + insets.bottom + 24;
+
+  const canChangePhoto = Boolean(studio.accountId && profile.accountId === studio.accountId && !isChangingPhoto);
+  const avatarUrl = savedAvatarUrl ?? profile.profile?.avatarUrl;
+
+  async function changeProfilePhoto() {
+    if (!canChangePhoto || photoPending.current || !profile.isCurrentSession() || !studio.accountId) return;
+    photoPending.current = true;
+    setIsChangingPhoto(true);
+
+    const options = {
+      expectedAccountId: studio.accountId,
+      isSessionCurrent: () => mounted.current && profile.isCurrentSession(),
+    };
+    try {
+      if (Platform.OS !== 'web') {
+        const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (!options.isSessionCurrent()) return;
+        if (!permission.granted) {
+          setStudioSettingsNotice({ title: 'Photo permission needed', message: 'Allow PhotoSync to access your photo library to choose a profile photo.' });
+          return;
+        }
+      }
+      const selection = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.85,
+      });
+      if (selection.canceled || !selection.assets[0] || !options.isSessionCurrent()) return;
+
+      const upload = await uploadProfileAvatar(selection.assets[0], options);
+      if (!options.isSessionCurrent()) return;
+      if (!upload.success || !upload.publicUrl) throw new Error('Upload failed.');
+      const result = await saveMyProfileAvatar(upload.publicUrl, options);
+      if (!options.isSessionCurrent()) return;
+      if (!result.success) throw new Error(result.message);
+      setSavedAvatarUrl(result.profile.avatarUrl);
+      void profile.refresh();
+    } catch {
+      if (options.isSessionCurrent()) {
+        setStudioSettingsNotice({ title: 'Profile photo not saved', message: 'Could not update your profile photo. Please try again.' });
+      }
+    } finally {
+      photoPending.current = false;
+      if (mounted.current) setIsChangingPhoto(false);
+    }
+  }
 
   function updateField(field: keyof ComparableStudioSettings, value: string) {
     if (!canEdit) return;
@@ -171,9 +226,15 @@ function PhotographerProfileContent({ studio }: { studio: ReturnType<typeof useA
         </View>
         <View style={ui.identity}>
           <View style={[ui.avatar, !wide && ui.compactAvatar]}>
-            <Image contentFit="contain" accessible={false}
-              source={require("@/assets/images/figma-admin-profile/admin-profile-logo.png")} style={ui.logo} />
-            <View style={ui.camera} aria-hidden><CameraBadgeIcon /></View>
+            <Image contentFit={avatarUrl ? "cover" : "contain"} accessible={false}
+              source={avatarUrl ? { uri: avatarUrl } : require("@/assets/images/figma-admin-profile/admin-profile-logo.png")}
+              style={avatarUrl ? ui.profilePhoto : ui.logo} />
+            <Pressable accessibilityRole="button" accessibilityLabel="Change profile photo"
+              accessibilityState={{ disabled: !canChangePhoto, busy: isChangingPhoto }}
+              disabled={!canChangePhoto} hitSlop={6} onPress={changeProfilePhoto}
+              style={({ pressed }) => [ui.camera, (pressed || isChangingPhoto) && ui.cameraPressed]}>
+              <CameraBadgeIcon />
+            </Pressable>
           </View>
           <View style={ui.identityCopy}>
             <Text style={ui.name}>{studioName || "Admin"}</Text>

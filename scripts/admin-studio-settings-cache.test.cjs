@@ -264,7 +264,7 @@ test('The hook displays cached settings immediately and fetches only from focus,
   assert.equal(removed, 1);
 });
 
-function screenHarness(initialStudio, width = 390) {
+function screenHarness(initialStudio, width = 390, photo = {}) {
   let studio = initialStudio;
   let states = [];
   let index = 0;
@@ -278,13 +278,19 @@ function screenHarness(initialStudio, width = 390) {
   });
   const { default: Screen } = loadModule('src/app/photographer/profile.tsx', {
     'react/jsx-runtime': { jsx, jsxs: jsx },
-    react: { useMemo: (factory) => factory(), useState: (initial) => {
+    react: { useMemo: (factory) => factory(), useRef: (initial) => {
+      const stateIndex = index++;
+      return states[stateIndex] ??= { current: initial };
+    }, useState: (initial) => {
       const stateIndex = index++;
       if (!(stateIndex in states)) states[stateIndex] = typeof initial === 'function' ? initial() : initial;
       return [states[stateIndex], (value) => { updates++; states[stateIndex] = typeof value === 'function' ? value(states[stateIndex]) : value; }];
     } },
+    'expo-image-picker': { launchImageLibraryAsync: photo.pick },
+    '@/services/profile': { uploadProfileAvatar: photo.upload, saveMyProfileAvatar: photo.save },
+    '@/hooks/use-client-profile': { useClientProfile: () => ({ accountId: studio.accountId, isCurrentSession: photo.isCurrentSession ?? (() => true), refresh: async () => {}, profile: photo.profile }) },
     'expo-image': { Image: 'Image' }, 'expo-router': { router: { replace: (route) => routes.push(route) } }, 'expo-status-bar': { StatusBar: 'StatusBar' },
-    'react-native': { View: 'View', Text: 'Text', TextInput: 'TextInput', Modal: 'Modal', Pressable: 'Pressable',
+    'react-native': { View: 'View', Text: 'Text', TextInput: 'TextInput', Modal: 'Modal', Pressable: 'Pressable', Platform: { OS: 'web' },
       ScrollView: 'ScrollView', RefreshControl: 'RefreshControl', useWindowDimensions: () => ({ width, fontScale: 1 }) },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }, 'react-native-svg': {},
     '@/features/messaging/messaging-entry': { MessagingEntry: 'MessagingEntry' },
@@ -429,5 +435,50 @@ test('Profile uses the desktop sidebar and retains each setting at phone width',
     assert.ok(nodes.some(node => node.type?.name === 'BusinessHoursInput' && node.props.editable));
     assert.ok(saveButton(nodes));
     assert.ok(!nodes.some(node => node.props?.accessibilityLabel === 'Log out'));
+  }
+});
+
+
+test('The admin camera saves a selected photo and displays the saved URL', async () => {
+  const actions = [];
+  const photo = {
+    pick: async () => ({ canceled: false, assets: [{ uri: 'blob:avatar', mimeType: 'image/png' }] }),
+    upload: async (asset, options) => {
+      actions.push(['upload', asset.uri, options.expectedAccountId]);
+      return { success: true, publicUrl: 'https://example.test/new-avatar.png' };
+    },
+    save: async (url, options) => {
+      actions.push(['save', url, options.expectedAccountId]);
+      return { success: true, profile: { avatarUrl: url } };
+    },
+  };
+  const harness = screenHarness(ready(), 1440, photo);
+  const camera = harness.render().nodes.find(node => node.props?.accessibilityLabel === 'Change profile photo');
+  assert.equal(camera.props.disabled, false);
+  await camera.props.onPress();
+  assert.deepEqual(actions, [
+    ['upload', 'blob:avatar', 'admin-a'],
+    ['save', 'https://example.test/new-avatar.png', 'admin-a'],
+  ]);
+  const image = harness.render().nodes.find(node => node.type === 'Image');
+  assert.equal(image.props.source.uri, 'https://example.test/new-avatar.png');
+});
+
+test('The admin camera keeps the saved photo when picking is cancelled or the session changes', async () => {
+  for (const canceled of [true, false]) {
+    let isCurrent = true;
+    let uploads = 0;
+    const harness = screenHarness(ready(), 1440, {
+      profile: { avatarUrl: 'https://example.test/existing.png' },
+      isCurrentSession: () => isCurrent,
+      pick: async () => {
+        if (!canceled) isCurrent = false;
+        return { canceled, assets: [{ uri: 'blob:avatar' }] };
+      },
+      upload: async () => { uploads++; },
+    });
+    await harness.render().nodes.find(node => node.props?.accessibilityLabel === 'Change profile photo').props.onPress();
+    assert.equal(uploads, 0);
+    assert.equal(harness.render().nodes.find(node => node.type === 'Image').props.source.uri, 'https://example.test/existing.png');
   }
 });

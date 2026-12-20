@@ -239,6 +239,21 @@ export async function uploadProfileAvatar({
   return { publicUrl: data.publicUrl, success: true };
 }
 
+export async function saveMyProfileAvatar(avatarUrl: string, options: ProfileSessionOptions = {}): Promise<ProfileSaveResult> {
+  if (!supabase) return { success: false, message: 'Supabase is not connected yet.' };
+  if (!isCurrentSession(options)) return { success: false, message: SESSION_CHANGED };
+  const { data: { user }, error: userError } = await supabase.auth.getUser();
+  if (!isCurrentSession(options, user?.id)) return { success: false, message: SESSION_CHANGED };
+  if (userError || !user) return { success: false, message: 'Please sign in again before updating your photo.' };
+
+  const { data, error } = await supabase.from('profiles').update({ avatar_url: avatarUrl })
+    .eq('id', user.id).select(PROFILE_COLUMNS).single();
+  if (!isCurrentSession(options)) return { success: false, message: SESSION_CHANGED };
+  if (error || !data) return { success: false, message: 'Could not save your profile photo. Please try again.' };
+
+  return { success: true, profile: mapProfileRow(data as ProfileRow, user.email ?? '') };
+}
+
 function mapProfileRow(row: ProfileRow, fallbackEmail: string): UserProfile {
   return {
     avatarUrl: row.avatar_url ?? null,
